@@ -1,9 +1,8 @@
 /* =========================================================
-   BarqChat v4 — المحرك التشفيري، الوسائط، المكالمات الثلاثية، وماسح QR
-   AES-256-GCM + Free Usernames + 3-Way Mesh Voice (TURN/STUN) + jsQR
+   BarqChat v5 — المحرك التشفيري، الوسائط، المكالمات المستمرة، والأصوات الحية
+   AES-256-GCM + Smart Usernames + Background Audio/Video WebRTC + MediaSession
    ========================================================= */
 
-// خوادم STUN + TURN لتمرير الصوت المشفر عبر شبكات الجوال (4G/5G) وجدران الحماية
 const VOICE_ICE_SERVERS = [
   { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
@@ -67,11 +66,19 @@ function base32ToBytes(base32) {
 }
 
 /* =========================================================
-   1. أدوات اسم المستخدم الحر (@username)
+   1. التطبيع الذكي لأسماء المستخدمين (@username)
    ========================================================= */
 
+export function normalizeArabicDigits(str) {
+  const arabicNums = '٠١٢٣٤٥٦٧٨٩';
+  const persianNums = '۰۱۲۳۴۵۶۷۸۹';
+  return String(str || '')
+    .replace(/[٠-٩]/g, (d) => String(arabicNums.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String(persianNums.indexOf(d)));
+}
+
 export function normalizeUsername(raw) {
-  return String(raw || '')
+  return normalizeArabicDigits(raw)
     .trim()
     .replace(/^@+/, '')
     .toLowerCase()
@@ -80,12 +87,11 @@ export function normalizeUsername(raw) {
 
 export function isValidUsername(username) {
   const u = normalizeUsername(username);
-  // 3 إلى 24 خانة: أحرف إنجليزية صغيرة أو أرقام أو _ أو -
   return /^[a-z0-9][a-z0-9_-]{2,23}$/.test(u);
 }
 
 export function generateRandomUsername() {
-  const prefixes = ['barq', 'noor', 'saqr', 'fahd', 'najm', 'rعد'.replace('عد', 'aad'), 'shihab', 'sayf', 'rawi', 'qamar'];
+  const prefixes = ['barq', 'noor', 'saqr', 'fahd', 'najm', 'raad', 'shihab', 'sayf', 'rawi', 'qamar'];
   const rand = new Uint32Array(2);
   crypto.getRandomValues(rand);
   const word = prefixes[rand[0] % prefixes.length];
@@ -94,10 +100,9 @@ export function generateRandomUsername() {
 }
 
 export function extractUsernameFromText(raw) {
-  const str = String(raw || '').trim();
+  const str = normalizeArabicDigits(raw).trim();
   if (!str) return null;
 
-  // التقاط اسم المستخدم من رابط QR ذكي (?chat=username)
   try {
     if (/^https?:\/\//i.test(str)) {
       const url = new URL(str);
@@ -113,7 +118,7 @@ export function extractUsernameFromText(raw) {
 }
 
 /* =========================================================
-   2. حزمة التشفير العتادي فائق السرعة ورقم الأمان (CryptoKit)
+   2. حزمة التشفير فائق السرعة ورقم الأمان (CryptoKit)
    ========================================================= */
 
 export const CryptoKit = {
@@ -128,7 +133,7 @@ export const CryptoKit = {
     return bufferToHex(hash);
   },
 
-  async hashSecret(secret, salt = 'barqchat-v4') {
+  async hashSecret(secret, salt = 'barqchat-v5') {
     return this.sha256Hex(`${salt}::${String(secret)}`);
   },
 
@@ -225,15 +230,14 @@ export const CryptoKit = {
     return new TextDecoder().decode(plainBuf);
   },
 
-  // رقم الأمان بأسلوب سيجنال (60 رقماً موزعة على 12 مجموعة × 5 أرقام)
   async generateSafetyNumber(idA, pubA = '', idB = '', pubB = '') {
     const pair = [
       `${normalizeUsername(idA)}:${String(pubA).slice(0, 64)}`,
       `${normalizeUsername(idB)}:${String(pubB).slice(0, 64)}`
     ].sort().join('|');
 
-    const h1 = await this.sha256Hex(`safety-v4-a:${pair}`);
-    const h2 = await this.sha256Hex(`safety-v4-b:${h1}:${pair}`);
+    const h1 = await this.sha256Hex(`safety-v5-a:${pair}`);
+    const h2 = await this.sha256Hex(`safety-v5-b:${h1}:${pair}`);
     const combined = h1 + h2;
 
     const blocks = [];
@@ -263,7 +267,7 @@ export const CryptoKit = {
   },
 
   async verifyTOTP(secret, inputCode) {
-    const cleanCode = String(inputCode || '').replace(/\s+/g, '');
+    const cleanCode = normalizeArabicDigits(inputCode).replace(/\s+/g, '');
     if (!/^\d{6}$/.test(cleanCode)) return false;
 
     const keyBytes = base32ToBytes(secret);
@@ -297,12 +301,12 @@ export const CryptoKit = {
 };
 
 /* =========================================================
-   3. ضغط الصور والوسائط للاتصال الضعيف + أدوات التنسيق
+   3. ضغط الصور والوسائط + أدوات التنسيق وحالة آخر ظهور
    ========================================================= */
 
 export const MediaKit = {
   compressAvatar(file) {
-    return this._resizeImage(file, 160, 0.72, true);
+    return this._resizeImage(file, 220, 0.78, true);
   },
 
   compressChatImage(file) {
@@ -361,7 +365,7 @@ export const MediaKit = {
   fileToDataUrl(fileOrBlob, maxBytes = 2.6 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
       if (fileOrBlob.size > maxBytes) {
-        return reject(new Error('حجم الملف يتجاوز 2.5 ميجابايت — يُنصح بضغطه لسرعة الإرسال على الشبكة الضعيفة.'));
+        return reject(new Error('حجم الملف يتجاوز 2.5 ميجابايت — يُنصح بضغطه لسرعة الإرسال.'));
       }
       const reader = new FileReader();
       reader.onerror = () => reject(new Error('تعذر تجهيز الملف للإرسال.'));
@@ -380,6 +384,23 @@ export function formatFileSize(bytes) {
 export function formatDuration(sec) {
   const s = Math.max(0, Math.floor(sec || 0));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function formatLastSeen(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const timeStr = d.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) {
+    return `آخر ظهور اليوم ${timeStr}`;
+  }
+  const yesterday = new Date();
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) {
+    return `آخر ظهور أمس ${timeStr}`;
+  }
+  const dateStr = d.toLocaleDateString('ar-SA', { day: 'numeric', month: 'short' });
+  return `آخر ظهور ${dateStr} ${timeStr}`;
 }
 
 export function formatDayDivider(ts) {
@@ -431,7 +452,7 @@ export function inspectFileSafety(fileName = '', mimeType = '') {
 }
 
 /* =========================================================
-   4. مسجّل الرسائل الصوتية الخفيف (VoiceRecorder)
+   4. مسجّل الصوت مع المعاينة قبل الإرسال (VoiceRecorder)
    ========================================================= */
 
 export class VoiceRecorder {
@@ -591,29 +612,40 @@ export class QRScanner {
 }
 
 /* =========================================================
-   6. محرك المكالمات الصوتية الفردية والثلاثية (VoiceCallEngine)
-   يدعم حتى 3 أشخاص (أنت + مشاركين كحد أقصى) عبر TURN + STUN
+   6. محرك المكالمات الصوتية والمرئية المستمر في الخلفية (VoiceCallEngine)
+   - يستمر عند قفل الشاشة أو الخروج لتطبيقات أخرى (Media Session API)
+   - يدعم مكالمة صوتية ثلاثية (حتى 3 أشخاص) + تشغيل/قلب الكاميرا
    ========================================================= */
 
 export class VoiceCallEngine {
   constructor(options) {
     this.sendSignal = options.sendSignal;
     this.audioContainer = options.audioContainer;
+    this.videoStageEl = options.videoStageEl;
+    this.remoteVideosGrid = options.remoteVideosGrid;
+    this.localVideoEl = options.localVideoEl;
     this.onStateChange = options.onStateChange || (() => {});
     this.onParticipantsChange = options.onParticipantsChange || (() => {});
+    this.onVideoStateChange = options.onVideoStateChange || (() => {});
     this.onTimerTick = options.onTimerTick || (() => {});
     this.onEnded = options.onEnded || (() => {});
 
-    this.localStream = null;
+    this.localAudioStream = null;
+    this.localVideoStream = null;
+    this.videoEnabled = false;
+    this.facingMode = 'user';
     this.callId = null;
     this.direction = null;
     this.primaryPeerId = null;
-    this.peers = new Map(); // peerId -> { pc, audioEl, pendingIce, connected, meta }
+    this.peers = new Map(); // peerId -> { pc, audioEl, videoEl, pendingIce, connected, disconnectTimer, meta }
     this.muted = false;
     this.speaker = true;
     this.timerId = null;
     this.ringTimeoutId = null;
     this.seconds = 0;
+    this.wakeLock = null;
+    this._keepAliveOsc = null;
+    this._keepAliveCtx = null;
   }
 
   isActive() {
@@ -621,7 +653,6 @@ export class VoiceCallEngine {
   }
 
   canAddParticipant() {
-    // الحد الأقصى للمكالمة 3 أشخاص (أنت + شخصين آخرين)
     return this.isActive() && this.peers.size < 2;
   }
 
@@ -634,12 +665,70 @@ export class VoiceCallEngine {
     }));
   }
 
+  // تفعيل جلسة الوسائط للهواتف كي لا يُقطع الاتصال عند قفل الشاشة أو الخروج لتطبيقات أخرى
+  _activateBackgroundSession() {
+    try {
+      if ('mediaSession' in navigator) {
+        const names = this.getParticipantsList().map((p) => p.name).join(' و ') || 'مكالمة BarqChat';
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: 'مكالمة مشفرة جارية',
+          artist: names,
+          album: 'BarqChat'
+        });
+        navigator.mediaSession.playbackState = 'playing';
+        navigator.mediaSession.setActionHandler('hangup', () => this.endCall(true, 'ended'));
+        navigator.mediaSession.setActionHandler('pause', () => this.toggleMute());
+        navigator.mediaSession.setActionHandler('play', () => {
+          if (this.muted) this.toggleMute();
+        });
+      }
+    } catch (_) {}
+
+    // منع متصفح الهاتف من تجميد خيط الصوت في الخلفية
+    try {
+      if (!this._keepAliveCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) {
+          this._keepAliveCtx = new Ctx();
+          const osc = this._keepAliveCtx.createOscillator();
+          const gain = this._keepAliveCtx.createGain();
+          gain.gain.value = 0.00001; // صامت تماماً لكن يُبقي قناة الصوت نشطة في الخلفية
+          osc.connect(gain);
+          gain.connect(this._keepAliveCtx.destination);
+          osc.start();
+          this._keepAliveOsc = osc;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      if ('wakeLock' in navigator && !this.wakeLock) {
+        navigator.wakeLock.request('screen').then((wl) => { this.wakeLock = wl; }).catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  _deactivateBackgroundSession() {
+    try {
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'none';
+      }
+    } catch (_) {}
+    try {
+      if (this._keepAliveOsc) { this._keepAliveOsc.stop(); this._keepAliveOsc = null; }
+      if (this._keepAliveCtx) { this._keepAliveCtx.close(); this._keepAliveCtx = null; }
+    } catch (_) {}
+    try {
+      if (this.wakeLock) { this.wakeLock.release(); this.wakeLock = null; }
+    } catch (_) {}
+  }
+
   async _ensureLocalAudio() {
-    if (this.localStream) return this.localStream;
+    if (this.localAudioStream) return this.localAudioStream;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error('المتصفح لا يدعم المكالمات الصوتية.');
     }
-    this.localStream = await navigator.mediaDevices.getUserMedia({
+    this.localAudioStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
@@ -648,7 +737,15 @@ export class VoiceCallEngine {
       },
       video: false
     });
-    return this.localStream;
+    return this.localAudioStream;
+  }
+
+  _refreshRemoteVideosLayout() {
+    if (!this.remoteVideosGrid || !this.videoStageEl) return;
+    const activeVideos = Array.from(this.peers.values()).filter((p) => p.videoEl && p.videoEl.srcObject);
+    this.remoteVideosGrid.classList.toggle('two-peers', activeVideos.length >= 2);
+    const showStage = this.videoEnabled || activeVideos.length > 0;
+    this.videoStageEl.classList.toggle('hidden', !showStage);
   }
 
   _createPeerEntry(peerId, meta = {}) {
@@ -660,7 +757,7 @@ export class VoiceCallEngine {
 
     const pc = new RTCPeerConnection({
       iceServers: VOICE_ICE_SERVERS,
-      iceCandidatePoolSize: 6
+      iceCandidatePoolSize: 8
     });
 
     const audioEl = document.createElement('audio');
@@ -672,12 +769,17 @@ export class VoiceCallEngine {
     const entry = {
       pc,
       audioEl,
+      videoEl: null,
       pendingIce: [],
       connected: false,
+      disconnectTimer: null,
       meta: { name: meta.name || peerId, avatar: meta.avatar || '' }
     };
 
-    this.localStream.getTracks().forEach((track) => pc.addTrack(track, this.localStream));
+    this.localAudioStream.getTracks().forEach((track) => pc.addTrack(track, this.localAudioStream));
+    if (this.videoEnabled && this.localVideoStream) {
+      this.localVideoStream.getVideoTracks().forEach((track) => pc.addTrack(track, this.localVideoStream));
+    }
 
     pc.onicecandidate = (e) => {
       if (e.candidate && this.callId) {
@@ -690,10 +792,33 @@ export class VoiceCallEngine {
     };
 
     pc.ontrack = (e) => {
-      if (e.streams && e.streams[0]) {
-        audioEl.srcObject = e.streams[0];
+      const stream = e.streams && e.streams[0];
+      if (!stream) return;
+
+      if (e.track.kind === 'audio') {
+        audioEl.srcObject = stream;
         audioEl.volume = this.speaker ? 1.0 : 0.45;
         audioEl.play().catch(() => {});
+      } else if (e.track.kind === 'video') {
+        if (!entry.videoEl) {
+          const vid = document.createElement('video');
+          vid.autoplay = true;
+          vid.playsInline = true;
+          vid.className = 'remote-video-tile';
+          entry.videoEl = vid;
+          if (this.remoteVideosGrid) this.remoteVideosGrid.appendChild(vid);
+        }
+        entry.videoEl.srcObject = stream;
+        entry.videoEl.play().catch(() => {});
+        this._refreshRemoteVideosLayout();
+
+        e.track.onended = () => {
+          if (entry.videoEl) {
+            entry.videoEl.remove();
+            entry.videoEl = null;
+          }
+          this._refreshRemoteVideosLayout();
+        };
       }
     };
 
@@ -701,11 +826,22 @@ export class VoiceCallEngine {
       const st = pc.connectionState;
       if (st === 'connected') {
         clearTimeout(this.ringTimeoutId);
+        clearTimeout(entry.disconnectTimer);
         entry.connected = true;
+        this._activateBackgroundSession();
         this.onStateChange('connected');
         this.onParticipantsChange(this.getParticipantsList());
         this._startTimer();
-      } else if (st === 'failed' || st === 'disconnected' || st === 'closed') {
+      } else if (st === 'disconnected') {
+        // مهلة تعافٍ 6 ثوانٍ عند التبديل بين التطبيقات أو ضعف الشبكة اللحظي
+        clearTimeout(entry.disconnectTimer);
+        entry.disconnectTimer = setTimeout(() => {
+          if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+            this._removePeer(peerId, 'connection_lost');
+          }
+        }, 6000);
+      } else if (st === 'failed' || st === 'closed') {
+        clearTimeout(entry.disconnectTimer);
         this._removePeer(peerId, 'connection_lost');
       }
     };
@@ -715,8 +851,7 @@ export class VoiceCallEngine {
     return entry;
   }
 
-  // بدء مكالمة صادرة (شخص لشخص) مع مهلة رنين 35 ثانية
-  async startOutgoingCall(peerId, callId, meta = {}) {
+  async startOutgoingCall(peerId, callId, meta = {}, { withVideo = false } = {}) {
     this.cleanup();
     this.callId = callId;
     this.direction = 'out';
@@ -724,20 +859,22 @@ export class VoiceCallEngine {
     this.seconds = 0;
 
     await this._ensureLocalAudio();
-    const entry = this._createPeerEntry(peerId, meta);
+    if (withVideo) await this._startLocalVideoStream();
 
-    const offer = await entry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+    const entry = this._createPeerEntry(peerId, meta);
+    const offer = await entry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
     await entry.pc.setLocalDescription(offer);
 
+    this._activateBackgroundSession();
     this.onStateChange('calling');
     await this.sendSignal(peerId, {
       type: 'call_offer',
       callId,
       sdp: offer.sdp,
+      withVideo,
       existingPeers: []
     });
 
-    // إنهاء الرنين تلقائياً بعد 35 ثانية إذا لم يرد أحد
     this.ringTimeoutId = setTimeout(() => {
       const anyConnected = Array.from(this.peers.values()).some((p) => p.connected);
       if (!anyConnected && this.isActive()) {
@@ -746,7 +883,6 @@ export class VoiceCallEngine {
     }, 35000);
   }
 
-  // إضافة مشارك ثالث إلى المكالمة الجارية (الحد الأقصى 3 أشخاص فقط)
   async addParticipant(peerId, meta = {}) {
     if (!this.canAddParticipant()) {
       throw new Error('وصلت للحد الأقصى للمكالمة (3 أشخاص فقط).');
@@ -762,19 +898,19 @@ export class VoiceCallEngine {
     }));
 
     const entry = this._createPeerEntry(peerId, meta);
-    const offer = await entry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+    const offer = await entry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
     await entry.pc.setLocalDescription(offer);
 
     await this.sendSignal(peerId, {
       type: 'call_offer',
       callId: this.callId,
       sdp: offer.sdp,
+      withVideo: this.videoEnabled,
       existingPeers
     });
   }
 
-  // قبول مكالمة واردة (فردية أو ثلاثية مع ربط المشارك الآخر تلقائياً)
-  async acceptIncomingCall(peerId, callId, offerSdp, meta = {}, existingPeers = []) {
+  async acceptIncomingCall(peerId, callId, offerSdp, meta = {}, existingPeers = [], withVideo = false) {
     this.cleanup();
     this.callId = callId;
     this.direction = 'in';
@@ -782,14 +918,16 @@ export class VoiceCallEngine {
     this.seconds = 0;
 
     await this._ensureLocalAudio();
-    const entry = this._createPeerEntry(peerId, meta);
+    if (withVideo) await this._startLocalVideoStream();
 
+    const entry = this._createPeerEntry(peerId, meta);
     await entry.pc.setRemoteDescription({ type: 'offer', sdp: offerSdp });
     await this._flushPendingIce(entry);
 
     const answer = await entry.pc.createAnswer();
     await entry.pc.setLocalDescription(answer);
 
+    this._activateBackgroundSession();
     this.onStateChange('connecting');
     await this.sendSignal(peerId, {
       type: 'call_answer',
@@ -797,11 +935,10 @@ export class VoiceCallEngine {
       sdp: answer.sdp
     });
 
-    // في حال كانت المكالمة ثلاثية، يربط المشارك الثالث نفسه بالمشارك الثاني مباشرة
     for (const other of (existingPeers || [])) {
       if (!other || !other.id || other.id === peerId || this.peers.size >= 2) continue;
       const peerEntry = this._createPeerEntry(other.id, { name: other.name, avatar: other.avatar });
-      const meshOffer = await peerEntry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+      const meshOffer = await peerEntry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
       await peerEntry.pc.setLocalDescription(meshOffer);
       await this.sendSignal(other.id, {
         type: 'call_mesh_offer',
@@ -811,12 +948,81 @@ export class VoiceCallEngine {
     }
   }
 
+  async _startLocalVideoStream() {
+    this.localVideoStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: this.facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    this.videoEnabled = true;
+    if (this.localVideoEl) {
+      this.localVideoEl.srcObject = this.localVideoStream;
+      this.localVideoEl.classList.remove('hidden');
+      this.localVideoEl.play().catch(() => {});
+    }
+    this._refreshRemoteVideosLayout();
+    this.onVideoStateChange(true);
+  }
+
+  async toggleVideo() {
+    if (!this.isActive()) return false;
+
+    if (!this.videoEnabled) {
+      await this._startLocalVideoStream();
+      const vTrack = this.localVideoStream.getVideoTracks()[0];
+      for (const [peerId, entry] of this.peers.entries()) {
+        entry.pc.addTrack(vTrack, this.localVideoStream);
+        const offer = await entry.pc.createOffer();
+        await entry.pc.setLocalDescription(offer);
+        await this.sendSignal(peerId, { type: 'call_renegotiate', callId: this.callId, sdp: offer.sdp });
+      }
+      return true;
+    } else {
+      if (this.localVideoStream) {
+        this.localVideoStream.getVideoTracks().forEach((t) => t.stop());
+        this.localVideoStream = null;
+      }
+      this.videoEnabled = false;
+      if (this.localVideoEl) {
+        this.localVideoEl.srcObject = null;
+        this.localVideoEl.classList.add('hidden');
+      }
+      for (const [peerId, entry] of this.peers.entries()) {
+        entry.pc.getSenders().forEach((sender) => {
+          if (sender.track && sender.track.kind === 'video') {
+            try { entry.pc.removeTrack(sender); } catch (_) {}
+          }
+        });
+        this.sendSignal(peerId, { type: 'call_video_off', callId: this.callId }).catch(() => {});
+      }
+      this._refreshRemoteVideosLayout();
+      this.onVideoStateChange(false);
+      return false;
+    }
+  }
+
+  async flipCamera() {
+    if (!this.videoEnabled) return;
+    this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
+    if (this.localVideoStream) {
+      this.localVideoStream.getVideoTracks().forEach((t) => t.stop());
+    }
+    this.localVideoStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: this.facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    const newTrack = this.localVideoStream.getVideoTracks()[0];
+    if (this.localVideoEl) this.localVideoEl.srcObject = this.localVideoStream;
+    for (const entry of this.peers.values()) {
+      const sender = entry.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (sender) await sender.replaceTrack(newTrack);
+    }
+  }
+
   async handleSignal(sig) {
     if (!sig || !this.callId || (sig.callId && sig.callId !== this.callId)) return;
     const fromId = sig.fromUsername;
     if (!fromId) return;
 
-    // ربط تلقائي للمشارك الثالث في المكالمة الثلاثية
     if (sig.type === 'call_mesh_offer' && this.peers.size < 2) {
       await this._ensureLocalAudio();
       const entry = this._createPeerEntry(fromId, { name: sig.fromName, avatar: sig.fromAvatar });
@@ -824,16 +1030,29 @@ export class VoiceCallEngine {
       await this._flushPendingIce(entry);
       const answer = await entry.pc.createAnswer();
       await entry.pc.setLocalDescription(answer);
-      await this.sendSignal(fromId, {
-        type: 'call_answer',
-        callId: this.callId,
-        sdp: answer.sdp
-      });
+      await this.sendSignal(fromId, { type: 'call_answer', callId: this.callId, sdp: answer.sdp });
       return;
     }
 
     const entry = this.peers.get(fromId);
     if (!entry) return;
+
+    if (sig.type === 'call_renegotiate') {
+      await entry.pc.setRemoteDescription({ type: 'offer', sdp: sig.sdp });
+      const answer = await entry.pc.createAnswer();
+      await entry.pc.setLocalDescription(answer);
+      await this.sendSignal(fromId, { type: 'call_answer', callId: this.callId, sdp: answer.sdp });
+      return;
+    }
+
+    if (sig.type === 'call_video_off') {
+      if (entry.videoEl) {
+        entry.videoEl.remove();
+        entry.videoEl = null;
+      }
+      this._refreshRemoteVideosLayout();
+      return;
+    }
 
     if (sig.type === 'call_answer') {
       if (entry.pc.signalingState === 'have-local-offer') {
@@ -861,14 +1080,18 @@ export class VoiceCallEngine {
   _removePeer(peerId, reason) {
     const entry = this.peers.get(peerId);
     if (!entry) return;
+    clearTimeout(entry.disconnectTimer);
     try { entry.pc.onconnectionstatechange = null; entry.pc.close(); } catch (_) {}
     if (entry.audioEl) {
       try { entry.audioEl.srcObject = null; entry.audioEl.remove(); } catch (_) {}
     }
+    if (entry.videoEl) {
+      try { entry.videoEl.srcObject = null; entry.videoEl.remove(); } catch (_) {}
+    }
     this.peers.delete(peerId);
+    this._refreshRemoteVideosLayout();
     this.onParticipantsChange(this.getParticipantsList());
 
-    // إذا لم يبقَ أي مشارك في المكالمة نغلقها بالكامل
     if (this.peers.size === 0 && this.isActive()) {
       this.endCall(false, reason);
     }
@@ -893,8 +1116,8 @@ export class VoiceCallEngine {
 
   toggleMute() {
     this.muted = !this.muted;
-    if (this.localStream) {
-      this.localStream.getAudioTracks().forEach((t) => { t.enabled = !this.muted; });
+    if (this.localAudioStream) {
+      this.localAudioStream.getAudioTracks().forEach((t) => { t.enabled = !this.muted; });
     }
     return this.muted;
   }
@@ -931,19 +1154,35 @@ export class VoiceCallEngine {
     clearTimeout(this.ringTimeoutId);
     this.timerId = null;
     this.ringTimeoutId = null;
+    this._deactivateBackgroundSession();
 
     for (const entry of this.peers.values()) {
+      clearTimeout(entry.disconnectTimer);
       try { entry.pc.onconnectionstatechange = null; entry.pc.close(); } catch (_) {}
       if (entry.audioEl) {
         try { entry.audioEl.srcObject = null; entry.audioEl.remove(); } catch (_) {}
       }
+      if (entry.videoEl) {
+        try { entry.videoEl.srcObject = null; entry.videoEl.remove(); } catch (_) {}
+      }
     }
     this.peers.clear();
 
-    if (this.localStream) {
-      this.localStream.getTracks().forEach((t) => t.stop());
-      this.localStream = null;
+    if (this.localAudioStream) {
+      this.localAudioStream.getTracks().forEach((t) => t.stop());
+      this.localAudioStream = null;
     }
+    if (this.localVideoStream) {
+      this.localVideoStream.getTracks().forEach((t) => t.stop());
+      this.localVideoStream = null;
+    }
+    this.videoEnabled = false;
+    if (this.localVideoEl) {
+      this.localVideoEl.srcObject = null;
+      this.localVideoEl.classList.add('hidden');
+    }
+    if (this.videoStageEl) this.videoStageEl.classList.add('hidden');
+
     this.callId = null;
     this.primaryPeerId = null;
     this.muted = false;
@@ -953,10 +1192,11 @@ export class VoiceCallEngine {
 }
 
 /* =========================================================
-   7. النغمات الناعمة ونغمة الرنين وفتح الصوت للموبايل (SoundKit)
+   7. الأصوات القوية والواضحة والاهتزاز التفاعلي (SoundKit)
    ========================================================= */
 
 export const SoundKit = {
+  enabled: true,
   _ringTimer: null,
   _ctx: null,
 
@@ -969,7 +1209,16 @@ export const SoundKit = {
     } catch (_) {}
   },
 
-  playIncoming() {
+  haptic(pattern = 18) {
+    try {
+      if (navigator.vibrate) navigator.vibrate(pattern);
+    } catch (_) {}
+  },
+
+  // نغمة خفيفة سريعة عند إرسال رسالة
+  playSend() {
+    this.haptic(14);
+    if (!this.enabled) return;
     try {
       this.unlock();
       if (!this._ctx) return;
@@ -977,21 +1226,75 @@ export const SoundKit = {
       const osc = this._ctx.createOscillator();
       const gain = this._ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(760, now);
-      osc.frequency.exponentialRampToValueAtTime(1020, now + 0.11);
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(840, now + 0.08);
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.07, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      gain.gain.exponentialRampToValueAtTime(0.09, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
       osc.connect(gain);
       gain.connect(this._ctx.destination);
       osc.start(now);
-      osc.stop(now + 0.24);
+      osc.stop(now + 0.12);
     } catch (_) {}
   },
 
+  // صوت فقاعة حي وواضح عند وصول رسالة وأنت داخل المحادثة المباشرة (بروح واتساب)
+  playInChatBubble() {
+    this.haptic([18, 30, 18]);
+    if (!this.enabled) return;
+    try {
+      this.unlock();
+      if (!this._ctx) return;
+      const now = this._ctx.currentTime;
+      const osc = this._ctx.createOscillator();
+      const gain = this._ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.exponentialRampToValueAtTime(1180, now + 0.09);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(0.16, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      osc.connect(gain);
+      gain.connect(this._ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    } catch (_) {}
+  },
+
+  // نغمة تنبيه قوية ومزدوجة عند وصول رسالة خارج المحادثة
+  playIncoming() {
+    this.haptic([40, 50, 40]);
+    if (!this.enabled) return;
+    try {
+      this.unlock();
+      if (!this._ctx) return;
+      const now = this._ctx.currentTime;
+
+      const playTone = (freq, start, dur) => {
+        const osc = this._ctx.createOscillator();
+        const gain = this._ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(gain);
+        gain.connect(this._ctx.destination);
+        osc.start(start);
+        osc.stop(start + dur + 0.02);
+      };
+
+      playTone(784, now, 0.16);         // G5
+      playTone(1046.5, now + 0.14, 0.24); // C6
+    } catch (_) {}
+  },
+
+  // نغمة رنين قوية ومسموعة للمكالمات الواردة والصادرة
   startRingtone(mode = 'incoming') {
     this.stopRingtone();
-    const beep = () => {
+    const ring = () => {
+      if (mode === 'incoming') this.haptic([220, 120, 220]);
+      if (!this.enabled && mode !== 'incoming') return;
       try {
         this.unlock();
         if (!this._ctx) return;
@@ -999,20 +1302,32 @@ export const SoundKit = {
         const osc = this._ctx.createOscillator();
         const gain = this._ctx.createGain();
         osc.type = 'sine';
-        const freq = mode === 'incoming' ? 523.25 : 440;
-        osc.frequency.setValueAtTime(freq, now);
-        if (mode === 'incoming') osc.frequency.setValueAtTime(659.25, now + 0.18);
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.03);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-        osc.connect(gain);
-        gain.connect(this._ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.48);
+
+        if (mode === 'incoming') {
+          osc.frequency.setValueAtTime(587.33, now);       // D5
+          osc.frequency.setValueAtTime(783.99, now + 0.18); // G5
+          osc.frequency.setValueAtTime(987.77, now + 0.36); // B5
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.exponentialRampToValueAtTime(0.22, now + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+          osc.connect(gain);
+          gain.connect(this._ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.65);
+        } else {
+          osc.frequency.setValueAtTime(440, now);
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.exponentialRampToValueAtTime(0.11, now + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+          osc.connect(gain);
+          gain.connect(this._ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.48);
+        }
       } catch (_) {}
     };
-    beep();
-    this._ringTimer = setInterval(beep, mode === 'incoming' ? 1800 : 2600);
+    ring();
+    this._ringTimer = setInterval(ring, mode === 'incoming' ? 1700 : 2500);
   },
 
   stopRingtone() {
