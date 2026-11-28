@@ -1,7 +1,7 @@
 /* =========================================================
-   BarqChat v6 Turbo — المحرك الفوري للإنترنت الضعيف (app.js)
-   Zero-Fetch PublicKeys Cache + Multi-Device Compression
-   ICE-Batched 3-Way Calls + Instant Boot + Cloud Contacts
+   BarqChat v6.1 Pro — المحرك الفوري + واجهة مكالمات الفيديو الاحترافية (app.js)
+   Zero-Fetch PublicKeys + deflate-raw + WebP + ICE Batching
+   Pro Fullscreen Video HUD + Draggable PiP + Screen Share + Minimize
    ========================================================= */
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
@@ -81,8 +81,8 @@ const state = {
     broadcast: null
   },
   chats: { surface: {}, vault: {} },
-  keyCache: {},            // username -> { devices: [{ deviceId, publicKey, ts }], fetchedAt }
-  callTargetCache: {},     // username -> { deviceIds: string[], fetchedAt }
+  keyCache: {},
+  callTargetCache: {},
   outbox: [],
   callsLog: [],
   missedCallsCount: 0,
@@ -104,6 +104,14 @@ const state = {
   pendingChatParam: null,
   incomingCallOffer: null,
   callEngine: null,
+  callUI: {
+    minimized: false,
+    fitContain: false,
+    hudTimer: null,
+    screenStream: null,
+    wasCamBeforeShare: false,
+    peerStates: {}
+  },
   qrScanner: new QRScanner(),
   voiceRecorder: null,
   activeAudio: null,
@@ -384,7 +392,7 @@ function applyTheme(theme) {
 }
 
 /* ---------------------------------------------------------
-   5. محرك المفاتيح الخفيف (publicKeys) — سرعة فائقة بدون تحميل بيانات المستخدم
+   5. محرك المفاتيح الخفيف (publicKeys)
    --------------------------------------------------------- */
 async function publishMyPublicKey() {
   if (!state.fbReady || !state.session || !state.device) return;
@@ -400,7 +408,6 @@ async function fetchTargetDeviceKeysFromNetwork(targetUsername) {
   await ensureFirebaseAuth();
   let entries = [];
 
-  // 1. القراءة من المسار الخفيف جداً publicKeys (< 400 بايت)
   try {
     const pkSnap = await get(ref(db, `publicKeys/${targetUsername}`));
     const pkVal = pkSnap.val();
@@ -411,7 +418,6 @@ async function fetchTargetDeviceKeysFromNetwork(targetUsername) {
     }
   } catch (_) {}
 
-  // 2. بديل تلقائي للحسابات القديمة التي لم تفتح الإصدار 6 بعد (يُقرأ devices فقط دون جهات الاتصال)
   if (entries.length === 0) {
     try {
       const devSnap = await get(ref(db, `users/${targetUsername}/devices`));
@@ -422,7 +428,6 @@ async function fetchTargetDeviceKeysFromNetwork(targetUsername) {
     } catch (_) {}
   }
 
-  // ترتيب من الأحدث للأقدم والاكتفاء بأحدث 3 أجهزة نشطة لمنع إغراق الإنترنت الضعيف
   entries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   const trimmed = entries.slice(0, 3);
 
@@ -438,7 +443,6 @@ async function getTargetDeviceKeysFast(targetUsername, forceRefresh = false) {
   const now = Date.now();
 
   if (!forceRefresh && cached && Array.isArray(cached.devices) && cached.devices.length > 0) {
-    // تحديث صامت في الخلفية إذا مرّ أكثر من 5 دقائق دون تعطيل إرسال رسالتك الآن
     if (now - (cached.fetchedAt || 0) > 300000) {
       fetchTargetDeviceKeysFromNetwork(targetUsername).catch(() => {});
     }
@@ -568,7 +572,7 @@ async function pullTrustedContactsFromCloud(showToast = false) {
 }
 
 /* ---------------------------------------------------------
-   7. الإعدادات العامة من Firebase (الدعوات، النطاقات، التنبيهات)
+   7. الإعدادات العامة من Firebase
    --------------------------------------------------------- */
 function isDomainAuthorized() {
   const allowed = state.config.authorizedDomains;
@@ -942,7 +946,6 @@ async function handleGoogleAuth() {
 
 /* ---------------------------------------------------------
    9. الإقلاع الخاطف مع شاشة «جاري تأمين الاتصال...»
-      + الاتصال اللحظي + نشر المفتاح العام الخفيف
    --------------------------------------------------------- */
 async function openAppShellInstant() {
   await ensureLocalDevice();
@@ -1055,13 +1058,11 @@ async function connectRealtimeInBackground() {
     const { username } = state.session;
     const dev = await ensureLocalDevice();
 
-    // بدء المستمعين اللحظيين ونشر المفتاح العام الخفيف فوراً
     startRealtimeListeners();
     publishMyPublicKey();
     watchAllTrustedContactsPresence();
     flushOutboxQueue();
 
-    // التحقق الصامت من حالة الجهاز والحساب
     const [devSnap, bannedSnap] = await Promise.all([
       get(ref(db, `users/${username}/devices/${dev.deviceId}`)),
       get(ref(db, `users/${username}/banned`))
@@ -1123,7 +1124,6 @@ function startRealtimeListeners() {
     if (s.val() === true) executeSelfDestruct('تم إيقاف هذا الحساب من الإدارة.');
   });
 
-  // الممر المشفر العابر (مع فك الضغط والتشفير التلقائي)
   const u3 = onChildAdded(ref(db, `mailbox/${username}/${deviceId}`), async (snap) => {
     const envelope = snap.val();
     await remove(snap.ref);
@@ -1138,7 +1138,6 @@ function startRealtimeListeners() {
     }
   });
 
-  // إشارات المكالمات المجمّعة (ICE Batching)
   const u4 = onChildAdded(ref(db, `signals/${username}/${deviceId}`), async (snap) => {
     const sig = snap.val();
     await remove(snap.ref);
@@ -1174,7 +1173,7 @@ function startRealtimeListeners() {
 }
 
 /* ---------------------------------------------------------
-   10. محرك المكالمات الخاطفة (كاش الأجهزة النشطة + ICE Batching)
+   10. محرك المكالمات وواجهة الفيديو الاحترافية (HUD + PiP + Screen Share)
    --------------------------------------------------------- */
 async function getCallTargetDevicesFast(targetUsername, forceRefresh = false) {
   const cached = state.callTargetCache[targetUsername];
@@ -1214,6 +1213,284 @@ async function sendCallSignalToUser(targetUsername, sig) {
   );
 }
 
+// بث حالة الميكروفون أو الكاميرا لجميع أطراف المكالمة لإظهار تنبيه لطيف لهم
+function broadcastLocalCallState() {
+  if (!state.callEngine || !state.callEngine.isActive()) return;
+  const muted = Boolean(state.callEngine.muted);
+  const videoOn = Boolean(state.callEngine.videoEnabled || state.callUI.screenStream);
+  for (const peerId of state.callEngine.peers.keys()) {
+    sendCallSignalToUser(peerId, {
+      type: 'call_peer_state',
+      callId: state.callEngine.callId,
+      muted,
+      videoOn
+    }).catch(() => {});
+  }
+}
+
+function renderPeerStatePill() {
+  const pill = $('call-peer-state-pill');
+  if (!pill) return;
+  const alerts = [];
+  for (const [peerId, st] of Object.entries(state.callUI.peerStates)) {
+    const pName = st.name || peerId;
+    if (st.muted) alerts.push(`كتم ${pName} الميكروفون`);
+    else if (st.videoOn === false && state.callEngine?.videoEnabled) alerts.push(`أغلق ${pName} الكاميرا`);
+  }
+  if (alerts.length > 0) {
+    pill.textContent = alerts.join(' • ');
+    pill.classList.remove('hidden');
+  } else {
+    pill.classList.add('hidden');
+  }
+}
+
+// مزامنة وضع الفيديو الكامل (إخفاء بطاقة الصوت من المنتصف وإظهار نافذة PiP القابلة للسحب)
+function syncProVideoLayout() {
+  const overlay = $('voice-call-overlay');
+  const stage = $('call-video-stage');
+  const remoteGrid = $('remote-videos-grid');
+  const pipWrap = $('local-pip-wrap');
+  const localVid = $('local-call-video');
+  const fitBtn = $('btn-call-fit-toggle');
+  if (!overlay) return;
+
+  const hasLocalVideo = Boolean(state.callEngine?.videoEnabled || state.callUI.screenStream);
+  const hasRemoteVideo = Boolean(remoteGrid && remoteGrid.querySelector('video'));
+  const isVideoMode = hasLocalVideo || hasRemoteVideo;
+
+  overlay.classList.toggle('video-mode', isVideoMode);
+  if (stage) stage.classList.toggle('hidden', !isVideoMode);
+  if (pipWrap) pipWrap.classList.toggle('hidden', !hasLocalVideo);
+  if (fitBtn) fitBtn.classList.toggle('hidden', !hasRemoteVideo);
+
+  if (localVid) {
+    const shouldMirror = Boolean(state.callEngine?.videoEnabled && !state.callUI.screenStream && state.callEngine?.facingMode === 'user');
+    localVid.classList.toggle('mirrored', shouldMirror);
+    localVid.classList.toggle('hidden', !hasLocalVideo);
+  }
+
+  $('btn-pip-flip').classList.toggle('hidden', Boolean(state.callUI.screenStream));
+
+  if (isVideoMode && !state.callUI.minimized && state.callEngine?.isActive()) {
+    scheduleAutoHideHud();
+  } else {
+    clearTimeout(state.callUI.hudTimer);
+    overlay.classList.remove('hud-hidden');
+  }
+}
+
+function scheduleAutoHideHud() {
+  clearTimeout(state.callUI.hudTimer);
+  const overlay = $('voice-call-overlay');
+  if (!overlay || !overlay.classList.contains('video-mode') || state.callUI.minimized || state.incomingCallOffer) {
+    return;
+  }
+  state.callUI.hudTimer = setTimeout(() => {
+    if (overlay.classList.contains('video-mode') && !state.callUI.minimized && state.callEngine?.isActive()) {
+      overlay.classList.add('hud-hidden');
+    }
+  }, 4000);
+}
+
+function showCallHudTemporarily() {
+  const overlay = $('voice-call-overlay');
+  if (!overlay) return;
+  overlay.classList.remove('hud-hidden');
+  scheduleAutoHideHud();
+}
+
+function setCallMinimized(minimize) {
+  const overlay = $('voice-call-overlay');
+  const miniBar = $('call-mini-controls');
+  if (!overlay || !miniBar) return;
+
+  state.callUI.minimized = Boolean(minimize);
+  overlay.classList.toggle('minimized', state.callUI.minimized);
+  miniBar.classList.toggle('hidden', !state.callUI.minimized);
+
+  if (state.callUI.minimized) {
+    clearTimeout(state.callUI.hudTimer);
+    overlay.classList.remove('hud-hidden');
+  } else {
+    showCallHudTemporarily();
+  }
+  refreshIcons();
+}
+
+// سحب نافذة كاميرتك (PiP) بإصبعك مع انجذاب مغناطيسي لأقرب زاوية من زوايا الشاشة الأربع
+function setupDraggableLocalPip() {
+  const pip = $('local-pip-wrap');
+  if (!pip) return;
+
+  let dragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  const snapToCorner = () => {
+    const rect = pip.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const marginX = 14;
+    const topSafe = 74;
+    const bottomSafe = 112;
+
+    const targetLeft = (rect.left + rect.width / 2 < vw / 2)
+      ? marginX
+      : Math.max(marginX, vw - rect.width - marginX);
+
+    const targetTop = (rect.top + rect.height / 2 < vh / 2)
+      ? topSafe
+      : Math.max(topSafe, vh - rect.height - bottomSafe);
+
+    pip.classList.add('snapping');
+    pip.style.left = `${targetLeft}px`;
+    pip.style.top = `${targetTop}px`;
+    pip.style.right = 'auto';
+    pip.style.bottom = 'auto';
+    setTimeout(() => pip.classList.remove('snapping'), 320);
+  };
+
+  pip.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    dragging = true;
+    pip.setPointerCapture(e.pointerId);
+    const rect = pip.getBoundingClientRect();
+    offsetX = e.clientX - rect.left;
+    offsetY = e.clientY - rect.top;
+    pip.classList.remove('snapping');
+    pip.classList.add('dragging');
+  });
+
+  pip.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const w = pip.offsetWidth;
+    const h = pip.offsetHeight;
+    const x = Math.min(Math.max(8, e.clientX - offsetX), vw - w - 8);
+    const y = Math.min(Math.max(14, e.clientY - offsetY), vh - h - 14);
+    pip.style.left = `${x}px`;
+    pip.style.top = `${y}px`;
+    pip.style.right = 'auto';
+    pip.style.bottom = 'auto';
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    pip.classList.remove('dragging');
+    snapToCorner();
+  };
+
+  pip.addEventListener('pointerup', endDrag);
+  pip.addEventListener('pointercancel', endDrag);
+}
+
+// مشاركة الشاشة الحية أثناء المكالمة
+async function stopScreenShare(restoreCamera = true) {
+  const sStream = state.callUI.screenStream;
+  if (!sStream) return;
+
+  sStream.getTracks().forEach((t) => {
+    t.onended = null;
+    t.stop();
+  });
+  state.callUI.screenStream = null;
+  $('btn-call-screen-share').classList.remove('sharing');
+
+  if (!state.callEngine || !state.callEngine.isActive()) {
+    syncProVideoLayout();
+    return;
+  }
+
+  if (restoreCamera && state.callUI.wasCamBeforeShare && state.callEngine.localVideoStream) {
+    const camTrack = state.callEngine.localVideoStream.getVideoTracks()[0];
+    if (camTrack && camTrack.readyState === 'live') {
+      $('local-call-video').srcObject = state.callEngine.localVideoStream;
+      for (const entry of state.callEngine.peers.values()) {
+        const sender = entry.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+        if (sender) await sender.replaceTrack(camTrack).catch(() => {});
+      }
+      state.callUI.wasCamBeforeShare = false;
+      syncProVideoLayout();
+      return;
+    }
+  }
+
+  state.callUI.wasCamBeforeShare = false;
+  if (!state.callEngine.videoEnabled) {
+    $('local-call-video').srcObject = null;
+    for (const [peerId, entry] of state.callEngine.peers.entries()) {
+      entry.pc.getSenders().forEach((sender) => {
+        if (sender.track && sender.track.kind === 'video') {
+          try { entry.pc.removeTrack(sender); } catch (_) {}
+        }
+      });
+      sendCallSignalToUser(peerId, { type: 'call_video_off', callId: state.callEngine.callId }).catch(() => {});
+    }
+  }
+  broadcastLocalCallState();
+  syncProVideoLayout();
+}
+
+async function toggleScreenShare() {
+  if (!state.callEngine || !state.callEngine.isActive()) return;
+
+  if (state.callUI.screenStream) {
+    await stopScreenShare(true);
+    toast('تم إيقاف مشاركة الشاشة.', 'info');
+    return;
+  }
+
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+    return toast('متصفح هذا الجهاز لا يدعم مشاركة الشاشة حالياً.', 'warning', 4500);
+  }
+
+  try {
+    const screenStream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 15, max: 24 } },
+      audio: false
+    });
+    const screenTrack = screenStream.getVideoTracks()[0];
+    if (!screenTrack) return;
+
+    state.callUI.screenStream = screenStream;
+    state.callUI.wasCamBeforeShare = Boolean(state.callEngine.videoEnabled);
+    $('btn-call-screen-share').classList.add('sharing');
+    $('local-call-video').srcObject = screenStream;
+    $('local-call-video').play().catch(() => {});
+
+    for (const [peerId, entry] of state.callEngine.peers.entries()) {
+      const existingSender = entry.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (existingSender) {
+        await existingSender.replaceTrack(screenTrack);
+      } else {
+        entry.pc.addTrack(screenTrack, screenStream);
+        const offer = await entry.pc.createOffer();
+        await entry.pc.setLocalDescription(offer);
+        await sendCallSignalToUser(peerId, {
+          type: 'call_renegotiate',
+          callId: state.callEngine.callId,
+          sdp: offer.sdp
+        });
+      }
+    }
+
+    screenTrack.onended = () => {
+      stopScreenShare(true);
+    };
+
+    broadcastLocalCallState();
+    syncProVideoLayout();
+    toast('تم بدء مشاركة الشاشة مع الطرف الآخر.', 'success');
+  } catch (err) {
+    if (err.name !== 'NotAllowedError') {
+      toast('تعذر بدء مشاركة الشاشة.', 'error');
+    }
+  }
+}
+
 function initVoiceCallEngine() {
   state.callEngine = new VoiceCallEngine({
     audioContainer: $('remote-audio-container'),
@@ -1222,38 +1499,58 @@ function initVoiceCallEngine() {
     localVideoEl: $('local-call-video'),
     sendSignal: sendCallSignalToUser,
     onStateChange: (callState) => {
+      let statusLabel = 'جاري الاتصال...';
       if (callState === 'calling') {
-        $('call-status-text').textContent = 'جاري الرنين...';
+        statusLabel = 'جاري الرنين...';
         SoundKit.startRingtone('outgoing');
       } else if (callState === 'connecting') {
-        $('call-status-text').textContent = 'جاري تأمين القناة...';
+        statusLabel = 'جاري تأمين القناة...';
         SoundKit.stopRingtone();
       } else if (callState === 'connected') {
         SoundKit.stopRingtone();
         const total = state.callEngine.peers.size + 1;
-        $('call-status-text').textContent = total === 3 ? 'مكالمة ثلاثية مشفرة نشطة' : 'مكالمة مشفرة نشطة';
+        statusLabel = total === 3 ? 'مكالمة ثلاثية مشفرة' : 'مكالمة مشفرة نشطة';
         $('call-timer-text').classList.remove('hidden');
       }
+      $('call-status-text').textContent = statusLabel;
+      $('call-hud-sub').textContent = statusLabel;
       updateCallControlsUI();
+      syncProVideoLayout();
     },
     onParticipantsChange: (participants) => {
       renderCallParticipants(participants);
       updateCallControlsUI();
+      syncProVideoLayout();
     },
     onVideoStateChange: (enabled) => {
       $('btn-call-toggle-video').classList.toggle('active', enabled);
       $('btn-call-toggle-video').innerHTML = enabled ? '<i data-lucide="video"></i>' : '<i data-lucide="video-off"></i>';
       $('btn-call-flip-cam').classList.toggle('hidden', !enabled);
+      broadcastLocalCallState();
+      syncProVideoLayout();
       refreshIcons();
     },
     onTimerTick: (sec) => {
-      $('call-timer-text').textContent = formatDuration(sec);
+      const formatted = formatDuration(sec);
+      $('call-timer-text').textContent = formatted;
+      $('call-hud-sub').textContent = formatted;
+      $('call-mini-timer').textContent = formatted;
     },
     onEnded: ({ peerId, duration, direction, reason }) => {
       SoundKit.stopRingtone();
-      $('voice-call-overlay').classList.add('hidden');
+      clearTimeout(state.callUI.hudTimer);
+      if (state.callUI.screenStream) stopScreenShare(false);
+      state.callUI.peerStates = {};
+      renderPeerStatePill();
+      setCallMinimized(false);
+
+      const overlay = $('voice-call-overlay');
+      overlay.classList.add('hidden');
+      overlay.classList.remove('video-mode', 'hud-hidden', 'fit-contain', 'minimized');
+      $('local-pip-wrap').classList.add('hidden');
       $('call-timer-text').classList.add('hidden');
       $('call-timer-text').textContent = '00:00';
+      $('call-mini-timer').textContent = '00:00';
       closeModal('add-call-peer-modal');
       state.incomingCallOffer = null;
 
@@ -1273,6 +1570,15 @@ function initVoiceCallEngine() {
       else if (duration > 0) toast(`انتهت المكالمة (${formatDuration(duration)})`, 'info');
     }
   });
+
+  // مراقبة وصول أو اختفاء فيديو الطرف الآخر لتبديل الشاشة تلقائياً لوضع الفيديو الكامل
+  const remoteGrid = $('remote-videos-grid');
+  if (remoteGrid && typeof MutationObserver !== 'undefined') {
+    const obs = new MutationObserver(() => syncProVideoLayout());
+    obs.observe(remoteGrid, { childList: true });
+  }
+
+  setupDraggableLocalPip();
 }
 
 function updateCallControlsUI() {
@@ -1310,7 +1616,10 @@ function renderCallParticipants(participants) {
     row.appendChild(pill);
   }
 
-  $('call-peer-name').textContent = names.join(' و ') || 'مكالمة';
+  const joinedNames = names.join(' و ') || 'مكالمة';
+  $('call-peer-name').textContent = joinedNames;
+  $('call-hud-name').textContent = joinedNames;
+  $('call-mini-label').textContent = joinedNames;
 }
 
 async function startVoiceOrVideoCall(peerUsername, { withVideo = false } = {}) {
@@ -1328,6 +1637,7 @@ async function startVoiceOrVideoCall(peerUsername, { withVideo = false } = {}) {
 
   try {
     await state.callEngine.startOutgoingCall(peerId, callId, meta, { withVideo });
+    syncProVideoLayout();
   } catch (err) {
     SoundKit.stopRingtone();
     $('voice-call-overlay').classList.add('hidden');
@@ -1357,6 +1667,19 @@ async function inviteThirdParticipantToCall(rawUsername) {
 function handleIncomingCallSignal(sig) {
   const fromId = sig.fromUsername;
   if (!fromId || state.blockedIds.includes(fromId)) return;
+
+  // إشعار حالة الميكروفون أو الكاميرا من الطرف الآخر
+  if (sig.type === 'call_peer_state') {
+    if (state.callEngine?.isActive() && sig.callId === state.callEngine.callId) {
+      state.callUI.peerStates[fromId] = {
+        name: sig.fromName || fromId,
+        muted: Boolean(sig.muted),
+        videoOn: sig.videoOn
+      };
+      renderPeerStatePill();
+    }
+    return;
+  }
 
   if (sig.type === 'call_offer') {
     if (state.callEngine.isActive() || state.incomingCallOffer) {
@@ -1390,7 +1713,6 @@ function handleIncomingCallSignal(sig) {
     return;
   }
 
-  // تخزين حزم ICE المجمّعة أو الفردية قبل أن يضغط المستخدم على "رد"
   if ((sig.type === 'call_ice' || sig.type === 'call_ice_batch') && state.incomingCallOffer && !state.callEngine.isActive()) {
     if (sig.callId === state.incomingCallOffer.callId) {
       state.incomingCallOffer.iceQueue.push(sig);
@@ -1420,20 +1742,34 @@ function handleIncomingCallSignal(sig) {
 }
 
 function showCallOverlay({ participants, incoming, withVideo = false }) {
+  state.callUI.peerStates = {};
+  renderPeerStatePill();
+  setCallMinimized(false);
+
+  const overlay = $('voice-call-overlay');
+  overlay.classList.remove('hud-hidden', 'fit-contain');
+  state.callUI.fitContain = false;
+
   renderCallParticipants(participants);
-  $('call-status-text').textContent = incoming
+  const statusText = incoming
     ? (withVideo ? 'مكالمة فيديو واردة...' : 'مكالمة صوتية واردة...')
     : 'جاري الاتصال...';
+  $('call-status-text').textContent = statusText;
+  $('call-hud-sub').textContent = statusText;
   $('call-timer-text').classList.add('hidden');
   $('call-incoming-actions').classList.toggle('hidden', !incoming);
   $('call-active-actions').classList.toggle('hidden', incoming);
   $('btn-call-mute').classList.remove('active');
+  $('btn-call-mute').innerHTML = '<i data-lucide="mic"></i>';
   $('btn-call-speaker').classList.add('active');
+  $('btn-call-speaker').innerHTML = '<i data-lucide="volume-2"></i>';
+  $('btn-call-screen-share').classList.remove('sharing');
   $('btn-call-toggle-video').classList.toggle('active', withVideo);
   $('btn-call-toggle-video').innerHTML = withVideo ? '<i data-lucide="video"></i>' : '<i data-lucide="video-off"></i>';
   $('btn-call-flip-cam').classList.toggle('hidden', !withVideo);
   updateCallControlsUI();
-  $('voice-call-overlay').classList.remove('hidden');
+  overlay.classList.remove('hidden');
+  syncProVideoLayout();
   refreshIcons();
 }
 
@@ -1515,7 +1851,6 @@ async function sendEncryptedToUser(targetUsername, packet) {
   const envelopeFrom = state.prefs.sealedSender ? 'sealed' : state.session.username;
   const plain = JSON.stringify(sealedPacket);
 
-  // ضغط وتشفير الحزمة مرة واحدة لجميع أجهزة المستلم بالتوازي
   const encryptedList = await CryptoKit.encryptPayloadMulti(deviceEntries, plain);
   if (encryptedList.length === 0) throw new Error('تعذر تشفير الرسالة.');
 
@@ -1531,7 +1866,6 @@ async function sendEncryptedToUser(targetUsername, packet) {
   );
 }
 
-// إرسال مباشر بلا توقف عند تذبذب مؤشر الشبكة (مع حفظ احتياطي في الصادر فقط عند فشل حقيقي)
 async function dispatchPacketWithOutbox(targetUsername, packet) {
   try {
     await sendEncryptedToUser(targetUsername, packet);
@@ -4223,6 +4557,43 @@ function bindAllEvents() {
     });
   };
 
+  // أزرار شاشة المكالمات الاحترافية (رد، رفض، كتم، فيديو، قلب، مشاركة شاشة، تصغير، ملاءمة، إخفاء باللمس)
+  $('call-video-stage').onclick = () => {
+    const overlay = $('voice-call-overlay');
+    if (state.callUI.minimized) {
+      setCallMinimized(false);
+      return;
+    }
+    if (!overlay.classList.contains('video-mode')) return;
+    if (overlay.classList.contains('hud-hidden')) {
+      showCallHudTemporarily();
+    } else {
+      clearTimeout(state.callUI.hudTimer);
+      overlay.classList.add('hud-hidden');
+    }
+  };
+
+  $('call-controls-dock').addEventListener('click', () => {
+    if ($('voice-call-overlay').classList.contains('video-mode')) {
+      scheduleAutoHideHud();
+    }
+  });
+
+  $('btn-call-minimize').onclick = () => setCallMinimized(true);
+  $('btn-call-expand').onclick = () => setCallMinimized(false);
+  $('btn-call-mini-hangup').onclick = () => state.callEngine.endCall(true, 'ended');
+
+  $('btn-call-fit-toggle').onclick = () => {
+    state.callUI.fitContain = !state.callUI.fitContain;
+    $('voice-call-overlay').classList.toggle('fit-contain', state.callUI.fitContain);
+    $('btn-call-fit-toggle').innerHTML = state.callUI.fitContain
+      ? '<i data-lucide="shrink"></i>'
+      : '<i data-lucide="maximize-2"></i>';
+    refreshIcons();
+    showCallHudTemporarily();
+    toast(state.callUI.fitContain ? 'عرض الإطار الكامل للفيديو' : 'ملء الشاشة بالكامل', 'info', 1800);
+  };
+
   $('btn-call-accept').onclick = async () => {
     const offer = state.incomingCallOffer;
     if (!offer) return;
@@ -4243,6 +4614,7 @@ function bindAllEvents() {
         await state.callEngine.handleSignal(iceSig);
       }
       state.incomingCallOffer = null;
+      syncProVideoLayout();
     } catch (err) {
       toast(err.message || 'تعذر فتح الميكروفون للرد.', 'error');
       $('voice-call-overlay').classList.add('hidden');
@@ -4269,6 +4641,7 @@ function bindAllEvents() {
     const muted = state.callEngine.toggleMute();
     $('btn-call-mute').classList.toggle('active', muted);
     $('btn-call-mute').innerHTML = muted ? '<i data-lucide="mic-off"></i>' : '<i data-lucide="mic"></i>';
+    broadcastLocalCallState();
     refreshIcons();
   };
   $('btn-call-speaker').onclick = () => {
@@ -4279,12 +4652,27 @@ function bindAllEvents() {
   };
   $('btn-call-toggle-video').onclick = async () => {
     try {
+      if (state.callUI.screenStream) await stopScreenShare(false);
       await state.callEngine.toggleVideo();
+      syncProVideoLayout();
     } catch (_) {
       toast('تعذر فتح الكاميرا — تأكد من السماح بصلاحية الكاميرا.', 'error');
     }
   };
-  $('btn-call-flip-cam').onclick = () => state.callEngine.flipCamera().catch(() => {});
+
+  const handleFlipCamera = async () => {
+    if (state.callUI.screenStream) return;
+    try {
+      await state.callEngine.flipCamera();
+      syncProVideoLayout();
+    } catch (_) {}
+  };
+  $('btn-call-flip-cam').onclick = handleFlipCamera;
+  $('btn-pip-flip').onclick = (e) => {
+    e.stopPropagation();
+    handleFlipCamera();
+  };
+  $('btn-call-screen-share').onclick = toggleScreenShare;
 
   $('btn-call-add-third').onclick = () => {
     if (!state.callEngine.canAddParticipant()) return toast('وصلت للحد الأقصى (3 أشخاص).', 'warning');
@@ -4572,7 +4960,7 @@ function bindAllEvents() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && (state.appMode === 'vault' || state.prefs.screenSecurity)) {
-      if (state.session && !(state.callEngine && state.callEngine.videoEnabled)) {
+      if (state.session && !(state.callEngine && state.callEngine.isActive())) {
         $('privacy-curtain').classList.remove('hidden');
       }
     } else if (!document.hidden && state.session) {
