@@ -1,12 +1,28 @@
 /* =========================================================
-   BarqChat v3 — المحرك التشفيري، الوسائط، المكالمات الصوتية، وماسح QR
-   Web Crypto AES-256-GCM + Safety Number + Audio-Only WebRTC + jsQR
+   BarqChat v4 — المحرك التشفيري، الوسائط، المكالمات الثلاثية، وماسح QR
+   AES-256-GCM + Free Usernames + 3-Way Mesh Voice (TURN/STUN) + jsQR
    ========================================================= */
 
+// خوادم STUN + TURN لتمرير الصوت المشفر عبر شبكات الجوال (4G/5G) وجدران الحماية
 const VOICE_ICE_SERVERS = [
   { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' }
+  { urls: 'stun:stun1.l.google.com:19302' },
+  {
+    urls: 'turn:openrelay.metered.ca:80',
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  },
+  {
+    urls: 'turn:openrelay.metered.ca:443',
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  },
+  {
+    urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  }
 ];
 
 function arrayBufferToBase64(buffer) {
@@ -51,25 +67,69 @@ function base32ToBytes(base32) {
 }
 
 /* =========================================================
-   1. حزمة التشفير فائق السرعة ورقم الأمان (CryptoKit)
+   1. أدوات اسم المستخدم الحر (@username)
+   ========================================================= */
+
+export function normalizeUsername(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .replace(/\s+/g, '');
+}
+
+export function isValidUsername(username) {
+  const u = normalizeUsername(username);
+  // 3 إلى 24 خانة: أحرف إنجليزية صغيرة أو أرقام أو _ أو -
+  return /^[a-z0-9][a-z0-9_-]{2,23}$/.test(u);
+}
+
+export function generateRandomUsername() {
+  const prefixes = ['barq', 'noor', 'saqr', 'fahd', 'najm', 'rعد'.replace('عد', 'aad'), 'shihab', 'sayf', 'rawi', 'qamar'];
+  const rand = new Uint32Array(2);
+  crypto.getRandomValues(rand);
+  const word = prefixes[rand[0] % prefixes.length];
+  const num = 1000 + (rand[1] % 9000);
+  return `${word}_${num}`;
+}
+
+export function extractUsernameFromText(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return null;
+
+  // التقاط اسم المستخدم من رابط QR ذكي (?chat=username)
+  try {
+    if (/^https?:\/\//i.test(str)) {
+      const url = new URL(str);
+      const chatParam = url.searchParams.get('chat');
+      if (chatParam && isValidUsername(chatParam)) {
+        return normalizeUsername(chatParam);
+      }
+    }
+  } catch (_) {}
+
+  const cleaned = normalizeUsername(str);
+  return isValidUsername(cleaned) ? cleaned : null;
+}
+
+/* =========================================================
+   2. حزمة التشفير العتادي فائق السرعة ورقم الأمان (CryptoKit)
    ========================================================= */
 
 export const CryptoKit = {
+  normalizeUsername,
+  isValidUsername,
+  generateRandomUsername,
+  extractUsernameFromText,
+
   async sha256Hex(text) {
     const data = new TextEncoder().encode(String(text));
     const hash = await crypto.subtle.digest('SHA-256', data);
     return bufferToHex(hash);
   },
 
-  async hashSecret(secret, salt = 'barqchat-v3') {
+  async hashSecret(secret, salt = 'barqchat-v4') {
     return this.sha256Hex(`${salt}::${String(secret)}`);
-  },
-
-  // هوية بارق رقمية نظيفة من 6 أرقام فقط (BRQ-XXXXXX)
-  generateBarqId() {
-    const rand = new Uint32Array(1);
-    crypto.getRandomValues(rand);
-    return `BRQ-${String(100000 + (rand[0] % 900000))}`;
   },
 
   generateDeviceId() {
@@ -78,7 +138,6 @@ export const CryptoKit = {
     return `DEV-${bufferToHex(rand).toUpperCase()}`;
   },
 
-  // زوج مفاتيح RSA-OAEP (2048-bit) لتشفير الرسائل والوسائط من طرف لطرف
   async generateAsymmetricKeys() {
     const keyPair = await crypto.subtle.generateKey(
       {
@@ -98,7 +157,6 @@ export const CryptoKit = {
     };
   },
 
-  // التشفير الهجين (AES-256-GCM + RSA-OAEP) مع دعم المرسل المختوم
   async encryptPayload(publicKeyBase64, plainText) {
     const pubKey = await crypto.subtle.importKey(
       'spki',
@@ -167,16 +225,16 @@ export const CryptoKit = {
     return new TextDecoder().decode(plainBuf);
   },
 
-  // توليد رقم الأمان بأسلوب سيجنال (60 رقماً موزعة على 12 مجموعة × 5 أرقام)
+  // رقم الأمان بأسلوب سيجنال (60 رقماً موزعة على 12 مجموعة × 5 أرقام)
   async generateSafetyNumber(idA, pubA = '', idB = '', pubB = '') {
     const pair = [
-      `${idA}:${String(pubA).slice(0, 64)}`,
-      `${idB}:${String(pubB).slice(0, 64)}`
+      `${normalizeUsername(idA)}:${String(pubA).slice(0, 64)}`,
+      `${normalizeUsername(idB)}:${String(pubB).slice(0, 64)}`
     ].sort().join('|');
 
-    const h1 = await this.sha256Hex(`safety-v3-a:${pair}`);
-    const h2 = await this.sha256Hex(`safety-v3-b:${h1}:${pair}`);
-    const combined = h1 + h2; // 128 خانة ست عشرية
+    const h1 = await this.sha256Hex(`safety-v4-a:${pair}`);
+    const h2 = await this.sha256Hex(`safety-v4-b:${h1}:${pair}`);
+    const combined = h1 + h2;
 
     const blocks = [];
     for (let i = 0; i < 12; i++) {
@@ -187,7 +245,6 @@ export const CryptoKit = {
     return blocks;
   },
 
-  // مفتاح تطبيق المصادقة (TOTP Base32)
   generateTOTPSecret() {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     const rand = new Uint8Array(16);
@@ -199,8 +256,8 @@ export const CryptoKit = {
     return secret;
   },
 
-  buildTotpUri(secret, barqId) {
-    const label = encodeURIComponent(`BarqChat (${barqId})`);
+  buildTotpUri(secret, username) {
+    const label = encodeURIComponent(`BarqChat (@${username})`);
     const issuer = encodeURIComponent('BarqChat');
     return `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&digits=6&period=30`;
   },
@@ -240,7 +297,7 @@ export const CryptoKit = {
 };
 
 /* =========================================================
-   2. ضغط الصور والوسائط للاتصال الضعيف + أدوات التنسيق
+   3. ضغط الصور والوسائط للاتصال الضعيف + أدوات التنسيق
    ========================================================= */
 
 export const MediaKit = {
@@ -304,7 +361,7 @@ export const MediaKit = {
   fileToDataUrl(fileOrBlob, maxBytes = 2.6 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
       if (fileOrBlob.size > maxBytes) {
-        return reject(new Error('حجم الملف يتجاوز 2.5 ميجابايت — يُنصح بضغطه لسرعة الوصول على الاتصال الضعيف.'));
+        return reject(new Error('حجم الملف يتجاوز 2.5 ميجابايت — يُنصح بضغطه لسرعة الإرسال على الشبكة الضعيفة.'));
       }
       const reader = new FileReader();
       reader.onerror = () => reject(new Error('تعذر تجهيز الملف للإرسال.'));
@@ -334,14 +391,6 @@ export function formatDayDivider(ts) {
   if (d.toDateString() === today.toDateString()) return 'اليوم';
   if (d.toDateString() === yesterday.toDateString()) return 'أمس';
   return d.toLocaleDateString('ar-SA', { day: 'numeric', month: 'long', year: 'numeric' });
-}
-
-export function extractBarqIdFromText(raw) {
-  const str = String(raw || '').trim().toUpperCase();
-  const match = str.match(/BRQ-\d{6}/);
-  if (match) return match[0];
-  if (/^\d{6}$/.test(str)) return `BRQ-${str}`;
-  return null;
 }
 
 export function inspectFileSafety(fileName = '', mimeType = '') {
@@ -378,11 +427,11 @@ export function inspectFileSafety(fileName = '', mimeType = '') {
   if (mimeType.startsWith('audio/')) {
     return { kind: 'audio', level: 'safe', icon: 'music', guidance: 'ملف صوتي مشفر — جاهز للحفظ.' };
   }
-  return { kind: 'document', level: 'safe', icon: 'file-text', guidance: 'مستند مشفر — جاهز للتحميل على جهازك.' };
+  return { kind: 'document', level: 'safe', icon: 'file-text', guidance: 'مستند مشفر — جاهز للتحميل.' };
 }
 
 /* =========================================================
-   3. مسجّل الصوت الخفيف للرسائل الصوتية (VoiceRecorder)
+   4. مسجّل الرسائل الصوتية الخفيف (VoiceRecorder)
    ========================================================= */
 
 export class VoiceRecorder {
@@ -398,7 +447,7 @@ export class VoiceRecorder {
 
   async start() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      throw new Error('المتصفح لا يدعم تسجيل الصوت أو أن الموقع لا يعمل عبر HTTPS.');
+      throw new Error('المتصفح لا يدعم تسجيل الصوت أو أن الرابط لا يعمل عبر HTTPS.');
     }
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
@@ -466,7 +515,7 @@ export class VoiceRecorder {
 }
 
 /* =========================================================
-   4. ماسح رمز QR المدمج بالكاميرا (QRScanner)
+   5. ماسح رمز QR المدمج بالكاميرا (QRScanner)
    ========================================================= */
 
 export class QRScanner {
@@ -508,10 +557,10 @@ export class QRScanner {
             inversionAttempts: 'dontInvert'
           });
           if (code && code.data) {
-            const barqId = extractBarqIdFromText(code.data);
-            if (barqId) {
+            const username = extractUsernameFromText(code.data);
+            if (username) {
               this.stop(videoEl);
-              if (onDetected) onDetected(barqId);
+              if (onDetected) onDetected(username);
               return;
             }
           }
@@ -519,7 +568,7 @@ export class QRScanner {
         this.rafId = requestAnimationFrame(scanFrame);
       };
       this.rafId = requestAnimationFrame(scanFrame);
-    } catch (err) {
+    } catch (_) {
       this.stop(videoEl);
       if (onError) onError('تعذر فتح الكاميرا — يرجى السماح بصلاحية الكاميرا للمتصفح.');
     }
@@ -542,26 +591,28 @@ export class QRScanner {
 }
 
 /* =========================================================
-   5. محرك المكالمات الصوتية المشفرة الحية (VoiceCallEngine)
+   6. محرك المكالمات الصوتية الفردية والثلاثية (VoiceCallEngine)
+   يدعم حتى 3 أشخاص (أنت + مشاركين كحد أقصى) عبر TURN + STUN
    ========================================================= */
 
 export class VoiceCallEngine {
   constructor(options) {
     this.sendSignal = options.sendSignal;
-    this.audioEl = options.audioEl;
+    this.audioContainer = options.audioContainer;
     this.onStateChange = options.onStateChange || (() => {});
+    this.onParticipantsChange = options.onParticipantsChange || (() => {});
     this.onTimerTick = options.onTimerTick || (() => {});
     this.onEnded = options.onEnded || (() => {});
 
-    this.pc = null;
     this.localStream = null;
-    this.peerId = null;
     this.callId = null;
-    this.direction = null; // 'out' | 'in'
-    this.pendingIce = [];
+    this.direction = null;
+    this.primaryPeerId = null;
+    this.peers = new Map(); // peerId -> { pc, audioEl, pendingIce, connected, meta }
     this.muted = false;
     this.speaker = true;
     this.timerId = null;
+    this.ringTimeoutId = null;
     this.seconds = 0;
   }
 
@@ -569,88 +620,68 @@ export class VoiceCallEngine {
     return Boolean(this.callId);
   }
 
-  async startOutgoingCall(peerId, callId) {
-    this.cleanup(false);
-    this.peerId = peerId;
-    this.callId = callId;
-    this.direction = 'out';
-    this.seconds = 0;
-
-    await this._prepareMediaAndPC();
-    const offer = await this.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
-    await this.pc.setLocalDescription(offer);
-
-    this.onStateChange('calling');
-    await this.sendSignal(peerId, {
-      type: 'call_offer',
-      callId,
-      sdp: offer.sdp
-    });
+  canAddParticipant() {
+    // الحد الأقصى للمكالمة 3 أشخاص (أنت + شخصين آخرين)
+    return this.isActive() && this.peers.size < 2;
   }
 
-  async acceptIncomingCall(peerId, callId, offerSdp) {
-    this.cleanup(false);
-    this.peerId = peerId;
-    this.callId = callId;
-    this.direction = 'in';
-    this.seconds = 0;
-
-    await this._prepareMediaAndPC();
-    await this.pc.setRemoteDescription({ type: 'offer', sdp: offerSdp });
-    await this._flushPendingIce();
-
-    const answer = await this.pc.createAnswer();
-    await this.pc.setLocalDescription(answer);
-
-    this.onStateChange('connecting');
-    await this.sendSignal(peerId, {
-      type: 'call_answer',
-      callId,
-      sdp: answer.sdp
-    });
+  getParticipantsList() {
+    return Array.from(this.peers.entries()).map(([id, p]) => ({
+      id,
+      name: p.meta?.name || id,
+      avatar: p.meta?.avatar || '',
+      connected: Boolean(p.connected)
+    }));
   }
 
-  async handleSignal(signal) {
-    if (!signal || (this.callId && signal.callId && signal.callId !== this.callId)) return;
-
-    if (signal.type === 'call_answer' && this.pc) {
-      if (this.pc.signalingState === 'have-local-offer') {
-        await this.pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
-        await this._flushPendingIce();
-      }
-      return;
-    }
-
-    if (signal.type === 'call_ice' && signal.candidate) {
-      if (this.pc && this.pc.remoteDescription && this.pc.remoteDescription.type) {
-        try { await this.pc.addIceCandidate(new RTCIceCandidate(signal.candidate)); } catch (_) {}
-      } else {
-        this.pendingIce.push(signal.candidate);
-      }
-      return;
-    }
-
-    if (signal.type === 'call_hangup' || signal.type === 'call_reject') {
-      const reason = signal.type === 'call_reject' ? 'rejected' : 'remote_ended';
-      this.endCall(false, reason);
-    }
-  }
-
-  async _prepareMediaAndPC() {
+  async _ensureLocalAudio() {
+    if (this.localStream) return this.localStream;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error('المتصفح لا يدعم المكالمات الصوتية.');
     }
     this.localStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1
+      },
       video: false
     });
+    return this.localStream;
+  }
 
-    this.pc = new RTCPeerConnection({ iceServers: VOICE_ICE_SERVERS });
-    this.localStream.getTracks().forEach((track) => this.pc.addTrack(track, this.localStream));
+  _createPeerEntry(peerId, meta = {}) {
+    if (this.peers.has(peerId)) {
+      const existing = this.peers.get(peerId);
+      existing.meta = { ...existing.meta, ...meta };
+      return existing;
+    }
 
-    this.pc.onicecandidate = (e) => {
-      if (e.candidate && this.peerId && this.callId) {
-        this.sendSignal(this.peerId, {
+    const pc = new RTCPeerConnection({
+      iceServers: VOICE_ICE_SERVERS,
+      iceCandidatePoolSize: 6
+    });
+
+    const audioEl = document.createElement('audio');
+    audioEl.autoplay = true;
+    audioEl.playsInline = true;
+    audioEl.volume = this.speaker ? 1.0 : 0.45;
+    if (this.audioContainer) this.audioContainer.appendChild(audioEl);
+
+    const entry = {
+      pc,
+      audioEl,
+      pendingIce: [],
+      connected: false,
+      meta: { name: meta.name || peerId, avatar: meta.avatar || '' }
+    };
+
+    this.localStream.getTracks().forEach((track) => pc.addTrack(track, this.localStream));
+
+    pc.onicecandidate = (e) => {
+      if (e.candidate && this.callId) {
+        this.sendSignal(peerId, {
           type: 'call_ice',
           callId: this.callId,
           candidate: e.candidate.toJSON()
@@ -658,30 +689,195 @@ export class VoiceCallEngine {
       }
     };
 
-    this.pc.ontrack = (e) => {
-      if (this.audioEl && e.streams && e.streams[0]) {
-        this.audioEl.srcObject = e.streams[0];
-        this.audioEl.volume = this.speaker ? 1.0 : 0.45;
-        this.audioEl.play().catch(() => {});
+    pc.ontrack = (e) => {
+      if (e.streams && e.streams[0]) {
+        audioEl.srcObject = e.streams[0];
+        audioEl.volume = this.speaker ? 1.0 : 0.45;
+        audioEl.play().catch(() => {});
       }
     };
 
-    this.pc.onconnectionstatechange = () => {
-      if (!this.pc) return;
-      const st = this.pc.connectionState;
+    pc.onconnectionstatechange = () => {
+      const st = pc.connectionState;
       if (st === 'connected') {
+        clearTimeout(this.ringTimeoutId);
+        entry.connected = true;
         this.onStateChange('connected');
+        this.onParticipantsChange(this.getParticipantsList());
         this._startTimer();
       } else if (st === 'failed' || st === 'disconnected' || st === 'closed') {
-        this.endCall(false, 'connection_lost');
+        this._removePeer(peerId, 'connection_lost');
       }
     };
+
+    this.peers.set(peerId, entry);
+    this.onParticipantsChange(this.getParticipantsList());
+    return entry;
   }
 
-  async _flushPendingIce() {
-    while (this.pendingIce.length > 0 && this.pc) {
-      const c = this.pendingIce.shift();
-      try { await this.pc.addIceCandidate(new RTCIceCandidate(c)); } catch (_) {}
+  // بدء مكالمة صادرة (شخص لشخص) مع مهلة رنين 35 ثانية
+  async startOutgoingCall(peerId, callId, meta = {}) {
+    this.cleanup();
+    this.callId = callId;
+    this.direction = 'out';
+    this.primaryPeerId = peerId;
+    this.seconds = 0;
+
+    await this._ensureLocalAudio();
+    const entry = this._createPeerEntry(peerId, meta);
+
+    const offer = await entry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+    await entry.pc.setLocalDescription(offer);
+
+    this.onStateChange('calling');
+    await this.sendSignal(peerId, {
+      type: 'call_offer',
+      callId,
+      sdp: offer.sdp,
+      existingPeers: []
+    });
+
+    // إنهاء الرنين تلقائياً بعد 35 ثانية إذا لم يرد أحد
+    this.ringTimeoutId = setTimeout(() => {
+      const anyConnected = Array.from(this.peers.values()).some((p) => p.connected);
+      if (!anyConnected && this.isActive()) {
+        this.endCall(true, 'no_answer');
+      }
+    }, 35000);
+  }
+
+  // إضافة مشارك ثالث إلى المكالمة الجارية (الحد الأقصى 3 أشخاص فقط)
+  async addParticipant(peerId, meta = {}) {
+    if (!this.canAddParticipant()) {
+      throw new Error('وصلت للحد الأقصى للمكالمة (3 أشخاص فقط).');
+    }
+    if (this.peers.has(peerId)) {
+      throw new Error('هذا الشخص موجود بالفعل في المكالمة.');
+    }
+
+    const existingPeers = Array.from(this.peers.entries()).map(([id, p]) => ({
+      id,
+      name: p.meta?.name || id,
+      avatar: p.meta?.avatar || ''
+    }));
+
+    const entry = this._createPeerEntry(peerId, meta);
+    const offer = await entry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+    await entry.pc.setLocalDescription(offer);
+
+    await this.sendSignal(peerId, {
+      type: 'call_offer',
+      callId: this.callId,
+      sdp: offer.sdp,
+      existingPeers
+    });
+  }
+
+  // قبول مكالمة واردة (فردية أو ثلاثية مع ربط المشارك الآخر تلقائياً)
+  async acceptIncomingCall(peerId, callId, offerSdp, meta = {}, existingPeers = []) {
+    this.cleanup();
+    this.callId = callId;
+    this.direction = 'in';
+    this.primaryPeerId = peerId;
+    this.seconds = 0;
+
+    await this._ensureLocalAudio();
+    const entry = this._createPeerEntry(peerId, meta);
+
+    await entry.pc.setRemoteDescription({ type: 'offer', sdp: offerSdp });
+    await this._flushPendingIce(entry);
+
+    const answer = await entry.pc.createAnswer();
+    await entry.pc.setLocalDescription(answer);
+
+    this.onStateChange('connecting');
+    await this.sendSignal(peerId, {
+      type: 'call_answer',
+      callId,
+      sdp: answer.sdp
+    });
+
+    // في حال كانت المكالمة ثلاثية، يربط المشارك الثالث نفسه بالمشارك الثاني مباشرة
+    for (const other of (existingPeers || [])) {
+      if (!other || !other.id || other.id === peerId || this.peers.size >= 2) continue;
+      const peerEntry = this._createPeerEntry(other.id, { name: other.name, avatar: other.avatar });
+      const meshOffer = await peerEntry.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+      await peerEntry.pc.setLocalDescription(meshOffer);
+      await this.sendSignal(other.id, {
+        type: 'call_mesh_offer',
+        callId,
+        sdp: meshOffer.sdp
+      });
+    }
+  }
+
+  async handleSignal(sig) {
+    if (!sig || !this.callId || (sig.callId && sig.callId !== this.callId)) return;
+    const fromId = sig.fromUsername;
+    if (!fromId) return;
+
+    // ربط تلقائي للمشارك الثالث في المكالمة الثلاثية
+    if (sig.type === 'call_mesh_offer' && this.peers.size < 2) {
+      await this._ensureLocalAudio();
+      const entry = this._createPeerEntry(fromId, { name: sig.fromName, avatar: sig.fromAvatar });
+      await entry.pc.setRemoteDescription({ type: 'offer', sdp: sig.sdp });
+      await this._flushPendingIce(entry);
+      const answer = await entry.pc.createAnswer();
+      await entry.pc.setLocalDescription(answer);
+      await this.sendSignal(fromId, {
+        type: 'call_answer',
+        callId: this.callId,
+        sdp: answer.sdp
+      });
+      return;
+    }
+
+    const entry = this.peers.get(fromId);
+    if (!entry) return;
+
+    if (sig.type === 'call_answer') {
+      if (entry.pc.signalingState === 'have-local-offer') {
+        await entry.pc.setRemoteDescription({ type: 'answer', sdp: sig.sdp });
+        await this._flushPendingIce(entry);
+      }
+      return;
+    }
+
+    if (sig.type === 'call_ice' && sig.candidate) {
+      if (entry.pc.remoteDescription && entry.pc.remoteDescription.type) {
+        try { await entry.pc.addIceCandidate(new RTCIceCandidate(sig.candidate)); } catch (_) {}
+      } else {
+        entry.pendingIce.push(sig.candidate);
+      }
+      return;
+    }
+
+    if (sig.type === 'call_hangup' || sig.type === 'call_reject') {
+      const reason = sig.type === 'call_reject' ? 'rejected' : 'remote_ended';
+      this._removePeer(fromId, reason);
+    }
+  }
+
+  _removePeer(peerId, reason) {
+    const entry = this.peers.get(peerId);
+    if (!entry) return;
+    try { entry.pc.onconnectionstatechange = null; entry.pc.close(); } catch (_) {}
+    if (entry.audioEl) {
+      try { entry.audioEl.srcObject = null; entry.audioEl.remove(); } catch (_) {}
+    }
+    this.peers.delete(peerId);
+    this.onParticipantsChange(this.getParticipantsList());
+
+    // إذا لم يبقَ أي مشارك في المكالمة نغلقها بالكامل
+    if (this.peers.size === 0 && this.isActive()) {
+      this.endCall(false, reason);
+    }
+  }
+
+  async _flushPendingIce(entry) {
+    while (entry.pendingIce.length > 0 && entry.pc) {
+      const c = entry.pendingIce.shift();
+      try { await entry.pc.addIceCandidate(new RTCIceCandidate(c)); } catch (_) {}
     }
   }
 
@@ -705,70 +901,81 @@ export class VoiceCallEngine {
 
   toggleSpeaker() {
     this.speaker = !this.speaker;
-    if (this.audioEl) {
-      this.audioEl.volume = this.speaker ? 1.0 : 0.4;
+    for (const entry of this.peers.values()) {
+      if (entry.audioEl) entry.audioEl.volume = this.speaker ? 1.0 : 0.4;
     }
     return this.speaker;
   }
 
-  endCall(notifyPeer = true, reason = 'ended') {
-    const peer = this.peerId;
+  endCall(notifyPeers = true, reason = 'ended') {
     const callId = this.callId;
+    const primary = this.primaryPeerId;
     const duration = this.seconds;
     const dir = this.direction;
+    const peerIds = Array.from(this.peers.keys());
 
-    if (notifyPeer && peer && callId) {
-      this.sendSignal(peer, { type: 'call_hangup', callId }).catch(() => {});
+    if (notifyPeers && callId) {
+      for (const pid of peerIds) {
+        this.sendSignal(pid, { type: 'call_hangup', callId }).catch(() => {});
+      }
     }
 
-    this.cleanup(false);
-    if (peer) {
-      this.onEnded({ peerId: peer, callId, duration, direction: dir, reason });
+    this.cleanup();
+    if (primary) {
+      this.onEnded({ peerId: primary, callId, duration, direction: dir, reason });
     }
   }
 
-  cleanup(clearHandlers = false) {
+  cleanup() {
     clearInterval(this.timerId);
+    clearTimeout(this.ringTimeoutId);
     this.timerId = null;
-    if (this.pc) {
-      try { this.pc.onconnectionstatechange = null; this.pc.close(); } catch (_) {}
-      this.pc = null;
+    this.ringTimeoutId = null;
+
+    for (const entry of this.peers.values()) {
+      try { entry.pc.onconnectionstatechange = null; entry.pc.close(); } catch (_) {}
+      if (entry.audioEl) {
+        try { entry.audioEl.srcObject = null; entry.audioEl.remove(); } catch (_) {}
+      }
     }
+    this.peers.clear();
+
     if (this.localStream) {
       this.localStream.getTracks().forEach((t) => t.stop());
       this.localStream = null;
     }
-    if (this.audioEl) {
-      try { this.audioEl.srcObject = null; } catch (_) {}
-    }
-    this.peerId = null;
     this.callId = null;
-    this.pendingIce = [];
+    this.primaryPeerId = null;
     this.muted = false;
     this.speaker = true;
     this.seconds = 0;
-    if (clearHandlers) {
-      this.onStateChange = () => {};
-      this.onEnded = () => {};
-    }
   }
 }
 
 /* =========================================================
-   6. النغمات الناعمة ونغمة الرنين للمكالمات (SoundKit)
+   7. النغمات الناعمة ونغمة الرنين وفتح الصوت للموبايل (SoundKit)
    ========================================================= */
 
 export const SoundKit = {
   _ringTimer: null,
+  _ctx: null,
 
-  playIncoming() {
+  unlock() {
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
-      const ctx = new Ctx();
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      if (!this._ctx) this._ctx = new Ctx();
+      if (this._ctx.state === 'suspended') this._ctx.resume();
+    } catch (_) {}
+  },
+
+  playIncoming() {
+    try {
+      this.unlock();
+      if (!this._ctx) return;
+      const now = this._ctx.currentTime;
+      const osc = this._ctx.createOscillator();
+      const gain = this._ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(760, now);
       osc.frequency.exponentialRampToValueAtTime(1020, now + 0.11);
@@ -776,7 +983,7 @@ export const SoundKit = {
       gain.gain.exponentialRampToValueAtTime(0.07, now + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this._ctx.destination);
       osc.start(now);
       osc.stop(now + 0.24);
     } catch (_) {}
@@ -786,23 +993,20 @@ export const SoundKit = {
     this.stopRingtone();
     const beep = () => {
       try {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) return;
-        const ctx = new Ctx();
-        const now = ctx.currentTime;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
+        this.unlock();
+        if (!this._ctx) return;
+        const now = this._ctx.currentTime;
+        const osc = this._ctx.createOscillator();
+        const gain = this._ctx.createGain();
         osc.type = 'sine';
         const freq = mode === 'incoming' ? 523.25 : 440;
         osc.frequency.setValueAtTime(freq, now);
-        if (mode === 'incoming') {
-          osc.frequency.setValueAtTime(659.25, now + 0.18);
-        }
+        if (mode === 'incoming') osc.frequency.setValueAtTime(659.25, now + 0.18);
         gain.gain.setValueAtTime(0.001, now);
         gain.gain.exponentialRampToValueAtTime(0.06, now + 0.03);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(this._ctx.destination);
         osc.start(now);
         osc.stop(now + 0.48);
       } catch (_) {}
