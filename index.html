@@ -104,7 +104,6 @@
           </div>
           <small id="username-avail-hint" class="field-hint hidden"></small>
 
-          <!-- اقتراح ذكي تلقائي عند كتابة اسم غير مسجل في شاشة الدخول -->
           <button type="button" id="btn-smart-switch-register" class="smart-suggest-btn hidden">
             <i data-lucide="user-plus"></i>
             <span id="smart-suggest-text">هذا الاسم غير مسجل — اضغط لإنشاء حساب جديد به فوراً</span>
@@ -178,7 +177,6 @@
        ========================================================= -->
   <div id="app-shell" class="app-shell hidden" data-mode="surface">
 
-    <!-- شريط علوي نظيف: اسم BarqChat فقط + زر القلم فقط -->
     <header class="clean-top-bar">
       <button id="brand-logo-trigger" class="wordmark-btn" title="BarqChat">
         <span class="wordmark-text">BarqChat</span>
@@ -228,7 +226,7 @@
     </main>
 
     <!-- =======================================================
-         التبويب 2: جهات اتصالي (محفوظة في Firebase ومزامنة بين الأجهزة)
+         التبويب 2: جهات اتصالي
          ======================================================= -->
     <main id="view-contacts" class="tab-view hidden">
       <div class="section-top-row">
@@ -259,7 +257,7 @@
     </main>
 
     <!-- =======================================================
-         التبويب 3: المكالمات (صوتية ومرئية — فردية وثلاثية)
+         التبويب 3: المكالمات
          ======================================================= -->
     <main id="view-calls" class="tab-view hidden">
       <div class="section-top-row">
@@ -293,7 +291,7 @@
     </main>
 
     <!-- =======================================================
-         التبويب 5: الملف الشخصي والإعدادات (صورة دائرية كبيرة هنا فقط)
+         التبويب 5: الملف الشخصي والإعدادات
          ======================================================= -->
     <main id="view-settings" class="tab-view hidden">
 
@@ -384,7 +382,7 @@
         </div>
       </div>
 
-      <!-- خصوصية سيجنال، الأصوات، وإشعارات النظام -->
+      <!-- الخصوصية، الأصوات، وإشعارات النظام -->
       <div class="glass-card settings-section">
         <div class="section-head">
           <i data-lucide="eye-off"></i>
@@ -572,7 +570,7 @@
       </div>
     </main>
 
-    <!-- شريط التنقل السفلي العائم: الدردشات | جهات اتصالي | المكالمات | الفرق | الإعدادات -->
+    <!-- شريط التنقل السفلي العائم -->
     <nav class="floating-nav" aria-label="التنقل الرئيسي">
       <button class="nav-pill-btn active" data-view="chats">
         <i data-lucide="message-circle"></i>
@@ -644,13 +642,11 @@
       </div>
     </header>
 
-    <!-- مؤشر الرسائل ذاتية الاختفاء -->
     <div id="disappearing-banner" class="disappear-bar hidden">
       <i data-lucide="timer"></i>
       <span id="disappearing-banner-text">الرسائل ذاتية الاختفاء مفعّلة</span>
     </div>
 
-    <!-- شريط الرسالة المثبتة أعلى المحادثة -->
     <div id="pinned-msg-bar" class="pinned-bar glass-bar hidden">
       <i data-lucide="pin" class="pin-ic"></i>
       <div class="pinned-info">
@@ -660,22 +656,18 @@
       <button id="btn-unpin-msg" class="btn-icon-xs" title="إلغاء التثبيت"><i data-lucide="x"></i></button>
     </div>
 
-    <!-- منطقة الرسائل الزجاجية -->
     <div id="messages-container" class="messages-scroll"></div>
 
-    <!-- زر النزول السريع لآخر الرسائل -->
     <button id="btn-scroll-bottom" class="scroll-bottom-btn glass-card hidden" title="النزول لآخر الرسائل">
       <span id="scroll-new-badge" class="scroll-badge hidden">0</span>
       <i data-lucide="chevron-down"></i>
     </button>
 
-    <!-- مؤشر الكتابة والتسجيل -->
     <div id="typing-indicator" class="typing-pill hidden">
       <span class="dots"><i></i><i></i><i></i></span>
       <span id="typing-text">يكتب الآن...</span>
     </div>
 
-    <!-- شريط المراسلين الجدد (سيجنال) -->
     <div id="stranger-bar" class="stranger-bar glass-bar hidden">
       <p>طلب مراسلة جديد من مستخدم غير مضاف في جهات اتصالك:</p>
       <div class="stranger-actions">
@@ -685,12 +677,10 @@
       </div>
     </div>
 
-    <!-- شريط حصر الإرسال للمشرفين في المجموعة -->
     <div id="group-readonly-bar" class="stranger-bar glass-bar hidden">
       <p>الإرسال في هذه المجموعة مقتصر على المشرفين فقط.</p>
     </div>
 
-    <!-- شريط الرد المقتبس -->
     <div id="reply-bar" class="context-bar hidden">
       <div class="context-accent"></div>
       <div class="context-info">
@@ -700,7 +690,6 @@
       <button id="btn-cancel-reply" class="btn-icon-xs"><i data-lucide="x"></i></button>
     </div>
 
-    <!-- شريط تعديل الرسالة -->
     <div id="edit-bar" class="context-bar hidden">
       <div class="context-accent edit"></div>
       <div class="context-info">
@@ -710,18 +699,15 @@
       <button id="btn-cancel-edit" class="btn-icon-xs"><i data-lucide="x"></i></button>
     </div>
 
-    <!-- مؤشر حالة رفع الصور والملفات -->
     <div id="upload-status-bar" class="upload-bar hidden">
       <span class="spinner-xs"></span>
       <span id="upload-status-text">جاري ضغط وتشفير المرفق وإرساله...</span>
     </div>
 
-    <!-- شريط الإدخال السفلي -->
     <footer id="chat-composer-footer" class="chat-composer glass-bar">
       <input type="file" id="file-input" class="hidden" />
       <input type="file" id="camera-capture-input" accept="image/*" capture="environment" class="hidden" />
 
-      <!-- شريط التسجيل الصوتي المباشر -->
       <div id="voice-recording-bar" class="voice-rec-bar hidden">
         <div class="rec-live">
           <span class="rec-pulse"></span>
@@ -737,7 +723,6 @@
         </div>
       </div>
 
-      <!-- شريط معاينة التسجيل الصوتي قبل الإرسال -->
       <div id="voice-preview-bar" class="voice-rec-bar preview hidden">
         <button id="btn-voice-preview-play" class="btn-icon-sm"><i data-lucide="play"></i></button>
         <span id="voice-preview-dur" class="rec-dur-mono">00:00</span>
@@ -751,7 +736,6 @@
         </div>
       </div>
 
-      <!-- صف الكتابة والوسائط -->
       <div id="text-composer-row" class="composer-row">
         <button id="btn-attach-file" class="btn-icon-sm" title="إرفاق صورة أو ملف"><i data-lucide="plus"></i></button>
         <button id="btn-camera-snap" class="btn-icon-sm" title="التقاط صورة بالكاميرا"><i data-lucide="camera"></i></button>
@@ -764,7 +748,7 @@
   </section>
 
   <!-- =========================================================
-       4. شاشة ملف الشخص المقابل أو المجموعة (صورة دائرية كبيرة هنا أيضاً)
+       4. شاشة ملف الشخص المقابل أو المجموعة
        ========================================================= -->
   <div id="peer-profile-modal" class="modal-backdrop hidden">
     <div class="modal-card modal-wide glass-card">
@@ -784,13 +768,11 @@
           <span id="peer-prof-status" class="peer-prof-sub">---</span>
         </div>
 
-        <!-- تعديل اسم جهة الاتصال وحفظه في السحابة -->
         <div id="peer-alias-wrap" class="inline-row">
           <input type="text" id="peer-alias-input" placeholder="تسمية مخصصة لجهة الاتصال..." />
           <button id="btn-save-peer-alias" class="btn-soft-sm">حفظ الاسم</button>
         </div>
 
-        <!-- أزرار الوصول السريع -->
         <div class="peer-quick-actions">
           <button id="btn-peer-call" class="quick-act-btn">
             <i data-lucide="phone"></i>
@@ -810,7 +792,6 @@
           </button>
         </div>
 
-        <!-- الوسائط المشتركة في هذه المحادثة -->
         <div id="peer-shared-media-box" class="profile-option-box column hidden">
           <div class="opt-label">
             <i data-lucide="images"></i>
@@ -819,7 +800,6 @@
           <div id="peer-shared-media-strip" class="shared-media-strip"></div>
         </div>
 
-        <!-- إدارة المجموعة المتقدمة (أسلوب واتساب) -->
         <div id="peer-group-admin-box" class="profile-option-box column hidden">
           <div class="opt-label">
             <i data-lucide="users"></i>
@@ -841,7 +821,6 @@
           <div id="peer-group-members-list" class="group-members-stack"></div>
         </div>
 
-        <!-- الرسائل ذاتية الاختفاء -->
         <div id="peer-disappear-box" class="profile-option-box">
           <div class="opt-label">
             <i data-lucide="timer"></i>
@@ -857,7 +836,6 @@
           </select>
         </div>
 
-        <!-- رقم الأمان (سيجنال 60 رقماً) -->
         <div id="peer-safety-box" class="profile-option-box column">
           <div class="opt-label">
             <i data-lucide="shield-check"></i>
@@ -871,7 +849,6 @@
           <button id="btn-toggle-verify-safety" class="btn-soft-sm btn-full">تمييز كجهة اتصال موثّقة</button>
         </div>
 
-        <!-- قائمة الإجراءات الكاملة (كل إجراء بنافذة تأكيد) -->
         <div class="profile-danger-list">
           <button id="btn-peer-nuke" class="danger-row-btn">
             <i data-lucide="flame"></i>
@@ -911,15 +888,56 @@
   </div>
 
   <!-- =========================================================
-       5. شاشة المكالمة الصوتية والمرئية (مستمرة في الخلفية + ثلاثية)
+       5. شاشة المكالمة الاحترافية (فيديو بملء الشاشة + سحب + إخفاء تلقائي + تصغير + مشاركة شاشة)
        ========================================================= -->
   <div id="voice-call-overlay" class="call-overlay hidden">
+    <!-- مسرح الفيديو بملء الشاشة -->
     <div id="call-video-stage" class="call-video-stage hidden">
       <div id="remote-videos-grid" class="remote-videos-grid"></div>
-      <video id="local-call-video" class="local-pip-video" autoplay muted playsinline></video>
+      <div id="call-peer-state-pill" class="call-peer-state-pill hidden"></div>
     </div>
 
-    <div class="call-card glass-card">
+    <!-- نافذة كاميرتك العائمة القابلة للسحب لزوايا الشاشة الأربع -->
+    <div id="local-pip-wrap" class="local-pip-wrap hidden">
+      <video id="local-call-video" class="local-pip-video" autoplay muted playsinline></video>
+      <button id="btn-pip-flip" class="pip-mini-flip" title="قلب الكاميرا">
+        <i data-lucide="switch-camera"></i>
+      </button>
+    </div>
+
+    <!-- الشريط العلوي الشفاف (للتصغير + الاسم والمؤقت + ضبط ملاءمة الصورة) -->
+    <header id="call-top-hud" class="call-top-hud">
+      <button id="btn-call-minimize" class="call-hud-btn" title="تصغير والعودة للمحادثة">
+        <i data-lucide="minimize-2"></i>
+      </button>
+
+      <div class="call-hud-center">
+        <div class="call-hud-title-row">
+          <i data-lucide="lock" class="hud-lock-ic"></i>
+          <span id="call-hud-name">---</span>
+        </div>
+        <span id="call-hud-sub">جاري الاتصال...</span>
+      </div>
+
+      <button id="btn-call-fit-toggle" class="call-hud-btn hidden" title="ضبط ملاءمة الصورة (ملء / كامل)">
+        <i data-lucide="maximize-2"></i>
+      </button>
+    </header>
+
+    <!-- شريط المصغّر العائم عند تصغير المكالمة للعودة للدردشة -->
+    <div id="call-mini-controls" class="call-mini-controls hidden">
+      <button id="btn-call-expand" class="mini-expand-area" title="توسيع المكالمة">
+        <span class="mini-pulse-dot"></span>
+        <span id="call-mini-label">مكالمة جارية</span>
+        <strong id="call-mini-timer">00:00</strong>
+      </button>
+      <button id="btn-call-mini-hangup" class="mini-hangup-btn" title="إنهاء المكالمة">
+        <i data-lucide="phone-off"></i>
+      </button>
+    </div>
+
+    <!-- بطاقة المكالمة الصوتية والرنين (تختفي تلقائياً من المنتصف عند بدء الفيديو) -->
+    <div id="call-voice-card" class="call-card glass-card">
       <div class="call-enc-badge">
         <i data-lucide="lock"></i>
         <span id="call-mode-label">مكالمة صوتية مشفرة</span>
@@ -930,8 +948,10 @@
       <h2 id="call-peer-name">---</h2>
       <p id="call-status-text">جاري الاتصال...</p>
       <span id="call-timer-text" class="call-timer hidden">00:00</span>
+    </div>
 
-      <!-- أزرار المكالمة الواردة -->
+    <!-- كبسولة أزرار التحكم السفلية العائمة (تختفي بعد 4 ثوانٍ في الفيديو وتظهر باللمس) -->
+    <div id="call-controls-dock" class="call-controls-dock">
       <div id="call-incoming-actions" class="call-actions hidden">
         <button id="btn-call-reject" class="call-circle-btn red" title="رفض">
           <i data-lucide="phone-off"></i>
@@ -941,8 +961,7 @@
         </button>
       </div>
 
-      <!-- أزرار المكالمة الجارية (كتم، كاميرا، قلب كاميرا، إضافة 3، إنهاء، سبيكر) -->
-      <div id="call-active-actions" class="call-actions wrap hidden">
+      <div id="call-active-actions" class="call-actions dock-row hidden">
         <button id="btn-call-mute" class="call-circle-btn soft" title="كتم الصوت">
           <i data-lucide="mic"></i>
         </button>
@@ -951,6 +970,9 @@
         </button>
         <button id="btn-call-flip-cam" class="call-circle-btn soft hidden" title="تبديل الكاميرا">
           <i data-lucide="switch-camera"></i>
+        </button>
+        <button id="btn-call-screen-share" class="call-circle-btn soft" title="مشاركة الشاشة">
+          <i data-lucide="screen-share"></i>
         </button>
         <button id="btn-call-add-third" class="call-circle-btn soft" title="إضافة شخص ثالث للمكالمة">
           <i data-lucide="user-plus"></i>
@@ -963,6 +985,7 @@
         </button>
       </div>
     </div>
+
     <div id="remote-audio-container" class="hidden"></div>
   </div>
 
@@ -985,7 +1008,7 @@
   </div>
 
   <!-- =========================================================
-       6. شريط إجراءات الرسالة (تفاعل، رد، رد فردي في المجموعة، تثبيت، تحويل، نسخ، تعديل، حذف)
+       6. شريط إجراءات الرسالة
        ========================================================= -->
   <div id="msg-action-modal" class="modal-backdrop hidden">
     <div class="action-sheet glass-card">
@@ -1023,10 +1046,8 @@
   </div>
 
   <!-- =========================================================
-       7. النوافذ المساندة (محادثة/مجموعة، إضافة جهة اتصال، QR، تأكيد)
+       7. النوافذ المساندة
        ========================================================= -->
-
-  <!-- إضافة جهة اتصال جديدة في السحابة -->
   <div id="add-contact-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
@@ -1047,7 +1068,6 @@
     </div>
   </div>
 
-  <!-- محادثة فردية أو مجموعة جديدة -->
   <div id="new-chat-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
@@ -1092,7 +1112,6 @@
     </div>
   </div>
 
-  <!-- تغيير اسم المستخدم -->
   <div id="change-username-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
@@ -1113,7 +1132,6 @@
     </div>
   </div>
 
-  <!-- ماسح رمز QR بالكاميرا -->
   <div id="qr-scanner-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
@@ -1131,7 +1149,6 @@
     </div>
   </div>
 
-  <!-- عارض الصور بملء الشاشة -->
   <div id="lightbox-modal" class="lightbox-backdrop hidden">
     <div class="lightbox-top">
       <button id="btn-close-lightbox" class="btn-icon-sm"><i data-lucide="x"></i></button>
@@ -1143,7 +1160,6 @@
     <img id="lightbox-img" src="" alt="" />
   </div>
 
-  <!-- فرقة آمنة جديدة (داخل الخزنة) -->
   <div id="new-squad-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
@@ -1164,7 +1180,6 @@
     </div>
   </div>
 
-  <!-- إدخال رمز PIN / TOTP -->
   <div id="pin-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
@@ -1179,7 +1194,6 @@
     </div>
   </div>
 
-  <!-- نافذة التأكيد الشاملة لكل الإجراءات -->
   <div id="confirm-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
@@ -1197,7 +1211,6 @@
     </div>
   </div>
 
-  <!-- عرض رمز QR الذكي -->
   <div id="qr-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card text-center">
       <div class="modal-header">
@@ -1212,7 +1225,6 @@
     </div>
   </div>
 
-  <!-- دليل رمز الطوارئ -->
   <div id="duress-guide-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
@@ -1226,7 +1238,6 @@
     </div>
   </div>
 
-  <!-- من نحن وسياسة الخصوصية -->
   <div id="about-modal" class="modal-backdrop hidden">
     <div class="modal-card modal-wide glass-card">
       <div class="modal-header">
@@ -1248,7 +1259,6 @@
     </div>
   </div>
 
-  <!-- الإبلاغ عن حساب -->
   <div id="report-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
@@ -1263,7 +1273,6 @@
     </div>
   </div>
 
-  <!-- عارض الصور لمرة واحدة -->
   <div id="once-viewer-modal" class="modal-backdrop hidden">
     <div class="modal-card modal-wide glass-card text-center">
       <div class="modal-header">
@@ -1277,7 +1286,6 @@
     </div>
   </div>
 
-  <!-- الإشعارات العائمة -->
   <div id="toast-container" class="toast-container"></div>
 
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
