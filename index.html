@@ -1,35 +1,32 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-theme="dark">
+<html lang="ar" dir="rtl" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#070b14" />
+  <meta name="theme-color" content="#f4f6fb" id="meta-theme-color" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>BarqChat</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
 
-  <!-- إشعار التثبيت الذكي كتطبيق (قابل للإغلاق بـ X ومتاح دائماً في الإعدادات) -->
+  <!-- إشعار التثبيت الذكي كتطبيق -->
   <div id="pwa-install-banner" class="glass-banner hidden" role="region" aria-label="تثبيت التطبيق">
     <div class="banner-content">
-      <div class="banner-app-icon">
-        <i data-lucide="zap"></i>
-      </div>
       <div class="banner-text">
         <strong>تثبيت BarqChat كتطبيق مستقل</strong>
-        <span>تجربة أسرع بملء الشاشة على هاتفك دون شريط المتصفح.</span>
+        <span>وصول أسرع، شاشة كاملة، وإشعارات فورية خارج المتصفح.</span>
       </div>
     </div>
     <div class="banner-actions">
-      <button id="btn-pwa-install-banner" class="btn-primary-sm">تثبيت كتطبيق</button>
+      <button id="btn-pwa-install-banner" class="btn-primary-sm">تثبيت</button>
       <button id="btn-pwa-dismiss" class="btn-icon-sm" aria-label="إغلاق">
         <i data-lucide="x"></i>
       </button>
@@ -38,32 +35,27 @@
 
   <!-- شريط التنبيهات الإدارية (العامة والخاصة) -->
   <div id="admin-broadcast-bar" class="broadcast-bar hidden">
-    <span class="broadcast-pill">
-      <i data-lucide="megaphone"></i>
-      تنبيه إداري
-    </span>
+    <span class="broadcast-pill"><i data-lucide="megaphone"></i> إشعار</span>
     <p id="admin-broadcast-text"></p>
-    <button id="btn-close-broadcast" class="btn-icon-sm" aria-label="إغلاق">
+    <button id="btn-close-broadcast" class="btn-icon-xs" aria-label="إغلاق">
       <i data-lucide="x"></i>
     </button>
   </div>
 
-  <!-- ستار الخصوصية التلقائي عند مغادرة التطبيق أثناء فتح الخزنة -->
+  <!-- ستار أمان الشاشة والخصوصية (ميزة سيجنال Screen Security) -->
   <div id="privacy-curtain" class="privacy-curtain hidden">
     <div class="curtain-card glass-card">
-      <div class="curtain-emblem">
-        <i data-lucide="shield-check"></i>
-      </div>
-      <h3>ستار الخصوصية نشط</h3>
-      <p>تم حجب محتوى الخزنة العميقة تلقائياً لحماية خصوصيتك.</p>
-      <button id="btn-unlock-curtain" class="btn-primary">فتح الشاشة</button>
+      <div class="curtain-emblem"><i data-lucide="shield-check"></i></div>
+      <h3>تم تفعيل أمان الشاشة</h3>
+      <p>لحماية محادثاتك من المعاينة الجانبية تم حجب المحتوى مؤقتاً.</p>
+      <button id="btn-unlock-curtain" class="btn-primary">متابعة</button>
     </div>
   </div>
 
-  <!-- شاشة التمويه السريع للتبويب (آلة حاسبة ومؤشر اقتصادي) -->
+  <!-- شاشة التمويه السريع -->
   <div id="camouflage-overlay" class="camo-overlay hidden">
     <div class="camo-header">
-      <span>الحاسبة والمؤشر اليومي</span>
+      <span>الحاسبة اليومية</span>
       <button id="btn-exit-camouflage" class="camo-exit" aria-label="عودة">
         <i data-lucide="sliders-horizontal"></i>
       </button>
@@ -78,28 +70,17 @@
           <button data-val="C">C</button><button data-val="0">0</button><button data-val="=">=</button><button data-val="+">+</button>
         </div>
       </div>
-      <div class="camo-news">
-        <h4>ملخص المؤشرات اليومية</h4>
-        <ul>
-          <li>استقرار نسبي في حركة التجارة والأسعار الإقليمية خلال تداولات الصباح.</li>
-          <li>تحديثات الطقس: أجواء معتدلة في المناطق الصحراوية والساحلية.</li>
-          <li>تقرير الطاقة: تراجع طفيف في تكاليف الشحن البحري هذا الأسبوع.</li>
-        </ul>
-      </div>
     </div>
   </div>
 
   <!-- =========================================================
-       1. شاشة تسجيل الدخول وإنشاء هوية بارق (BRQ-XXXXXX)
+       1. شاشة تسجيل الدخول والهوية الجديدة (BRQ-XXXXXX)
        ========================================================= -->
   <section id="auth-screen" class="auth-screen">
     <div class="auth-card glass-card">
       <div class="auth-brand">
-        <div class="brand-orb">
-          <i data-lucide="zap"></i>
-        </div>
-        <h1>BarqChat</h1>
-        <p class="auth-subtitle">مراسلة لحظية مشفرة — سريعة وخفيفة بلا تخزين سحابي</p>
+        <h1 class="wordmark-lg">BarqChat</h1>
+        <p class="auth-subtitle">مراسلة ومكالمات صوتية مشفرة بلا تخزين سحابي</p>
       </div>
 
       <div class="segmented-tabs">
@@ -112,7 +93,7 @@
           <label for="auth-barq-id">هوية بارق (6 أرقام)</label>
           <div class="input-with-icon">
             <i data-lucide="hash"></i>
-            <input type="text" id="auth-barq-id" placeholder="مثال: BRQ-482910" autocomplete="off" />
+            <input type="text" id="auth-barq-id" placeholder="BRQ-482910" autocomplete="off" autocorrect="off" spellcheck="false" />
           </div>
         </div>
 
@@ -152,136 +133,128 @@
       <div class="auth-divider"><span>أو للاستعادة السريعة</span></div>
 
       <button type="button" id="btn-google-auth" class="btn-google btn-full">
-        <svg class="google-g" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"/>
           <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"/>
           <path fill="#FBBC05" d="M5.3 14.8c-.2-.7-.4-1.5-.4-2.3s.2-1.6.4-2.3L1.6 7.4C.6 9.4 0 11.6 0 14s.6 4.6 1.6 6.6l3.7-2.8z"/>
           <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.8C3.5 21.4 7.4 24 12 24z"/>
         </svg>
-        <span>المتابعة عبر حساب Google</span>
+        <span>المتابعة عبر Google</span>
       </button>
       <p class="google-privacy-note">
-        نستخدم حساب Google لسهولة استعادة هويتك فقط؛ لا نحفظ بريدك الإلكتروني أو اسمك الحقيقي في قواعد بياناتنا.
+        لا نحفظ بريدك الإلكتروني أو اسمك الحقيقي. وإذا فعّلت تطبيق المصادقة فسيظل مطلوباً حتى عند الدخول عبر Google.
       </p>
 
       <div class="auth-bottom-links">
         <button type="button" id="btn-auth-about" class="btn-link">من نحن وسياسة الخصوصية</button>
       </div>
 
-      <div class="awareness-strip subtle">
+      <div class="auth-vpn-tip">
         <i data-lucide="shield-alert"></i>
-        <span>يُنصح بتفعيل VPN موثوق قبل الاستخدام لحماية اتصالك من رقابة الشبكة المحلية.</span>
+        <span>يُنصح بتفعيل VPN موثوق لحماية اتصالك عن مزود الشبكة المحلي.</span>
       </div>
     </div>
   </section>
 
   <!-- =========================================================
-       2. الهيكل الرئيسي للتطبيق (تصميم WhatsApp iOS الزجاجي)
+       2. الهيكل الرئيسي النظيف (الشريط العلوي: الاسم + القلم فقط)
        ========================================================= -->
   <div id="app-shell" class="app-shell hidden" data-mode="surface">
 
-    <!-- الشريط العلوي الزجاجي النظيف -->
-    <header class="ios-top-bar">
-      <div class="top-right-group">
-        <!-- الضغط المطوّل على شعار BarqChat يفتح الخزنة العميقة سراً -->
-        <button id="brand-logo-trigger" class="brand-pill" title="BarqChat">
-          <span class="brand-icon-wrap"><i data-lucide="zap"></i></span>
-          <span class="brand-wordmark">BarqChat</span>
-        </button>
-        <span id="vault-pill" class="vault-status-pill hidden">
-          <i data-lucide="lock"></i>
-          الخزنة العميقة
-        </span>
-      </div>
+    <!-- شريط علوي فائق النظافة: الاسم فقط + أيقونة القلم فقط -->
+    <header class="clean-top-bar">
+      <!-- الضغط المطوّل على الاسم يفتح الخزنة العميقة، والضغط العادي يغلقها عند فتحها -->
+      <button id="brand-logo-trigger" class="wordmark-btn" title="BarqChat">
+        <span class="wordmark-text">BarqChat</span>
+        <span id="vault-dot" class="vault-dot hidden" aria-label="وضع الخزنة نشط"></span>
+      </button>
 
-      <div class="top-left-group">
-        <button id="btn-exit-vault" class="btn-pill-danger hidden" title="إغلاق الخزنة">
-          <i data-lucide="log-out"></i>
-          <span>إغلاق الخزنة</span>
-        </button>
-        <button id="btn-panic-camo" class="btn-glass-circle hidden" title="تمويه الشاشة فوراً">
-          <i data-lucide="eye-off"></i>
-        </button>
-        <button id="btn-new-chat-top" class="btn-glass-circle accent" title="محادثة جديدة">
-          <i data-lucide="square-pen"></i>
-        </button>
-      </div>
+      <button id="btn-new-chat-top" class="compose-icon-btn" title="محادثة جديدة">
+        <i data-lucide="square-pen"></i>
+      </button>
     </header>
 
-    <!-- شريط التوعية الصامت الخفيف (أحمر باهت روتيني غير مزعج) -->
-    <div id="awareness-ribbon" class="awareness-strip">
-      <span class="pulse-dot"></span>
-      <p id="awareness-text">تشفير طرف لطرف • تُحذف الرسائل والوسائط من الخادم فور وصولها • يُنصح بتفعيل VPN</p>
-    </div>
-
     <!-- =======================================================
-         التبويب 1: شاشة الدردشات والبحث الذكي
+         التبويب 1: الدردشات والبحث الذكي (قائمة Edge-to-Edge نظيفة)
          ======================================================= -->
     <main id="view-chats" class="tab-view active">
-      <!-- محرك البحث الذكي -->
-      <div class="smart-search-section">
-        <div class="search-input-box glass-card">
-          <i data-lucide="search" class="search-icon"></i>
-          <input type="text" id="smart-search-input" placeholder="ابحث بالاسم، رقم BRQ، أو داخل الرسائل..." autocomplete="off" />
-          <button id="btn-clear-search" class="btn-icon-xs hidden" aria-label="مسح البحث">
-            <i data-lucide="x"></i>
+      <div class="search-header-block">
+        <div class="search-pill">
+          <i data-lucide="search" class="search-ic"></i>
+          <input type="text" id="smart-search-input" placeholder="بحث بالاسم، الرقم، أو داخل الرسائل..." autocomplete="off" autocorrect="off" spellcheck="false" />
+          <button id="btn-clear-search" class="btn-icon-xs hidden" aria-label="مسح"><i data-lucide="x"></i></button>
+          <button id="btn-scan-qr-search" class="btn-icon-xs" title="مسح رمز QR بالكاميرا">
+            <i data-lucide="scan-line"></i>
           </button>
         </div>
 
-        <!-- زر المراسلة الفورية عند كتابة رقم BRQ غير مضاف -->
-        <button id="search-direct-action" class="direct-chat-card glass-card hidden">
-          <div class="direct-icon"><i data-lucide="send"></i></div>
-          <div class="direct-text">
+        <!-- مراسلة فورية عند كتابة رقم BRQ -->
+        <button id="search-direct-action" class="direct-chat-row hidden">
+          <div class="direct-ic"><i data-lucide="send"></i></div>
+          <div class="direct-info">
             <strong>مراسلة <span id="search-direct-id"></span> مباشرة</strong>
-            <span>اضغط لبدء محادثة فورية مع هذا الرقم</span>
+            <span>اضغط لفتح محادثة فورية</span>
           </div>
           <i data-lucide="chevron-left"></i>
         </button>
 
-        <!-- فلاتر البحث الذكية بلمسة واحدة -->
         <div class="filter-chips" role="tablist">
           <button class="chip active" data-filter="all">الكل</button>
           <button class="chip" data-filter="unread">غير مقروء</button>
-          <button class="chip" data-filter="online">متصل الآن</button>
-          <button class="chip" data-filter="media">صور وملفات</button>
+          <button class="chip" data-filter="online">متصل</button>
+          <button class="chip" data-filter="media">وسائط</button>
           <button class="chip" data-filter="audio">صوتيات</button>
         </div>
       </div>
 
-      <!-- نتائج البحث داخل محتوى الرسائل -->
-      <div id="message-search-hits" class="search-hits-box hidden"></div>
-
-      <!-- قائمة المحادثات الزجاجية -->
-      <div id="contacts-list" class="contacts-stack"></div>
+      <div id="message-search-hits" class="search-hits-list hidden"></div>
+      <div id="contacts-list" class="ios-list"></div>
     </main>
 
     <!-- =======================================================
-         التبويب 2: الفرق الآمنة (تظهر داخل الخزنة العميقة)
+         التبويب 2: المكالمات الصوتية المشفرة
+         ======================================================= -->
+    <main id="view-calls" class="tab-view hidden">
+      <div class="section-top-row">
+        <div>
+          <h2>المكالمات الصوتية</h2>
+          <p>مكالمات صوتية حية ومشفرة من طرف لطرف</p>
+        </div>
+        <button id="btn-new-call" class="btn-primary-sm">
+          <i data-lucide="phone-plus"></i>
+          <span>اتصال</span>
+        </button>
+      </div>
+      <div id="calls-list" class="ios-list"></div>
+    </main>
+
+    <!-- =======================================================
+         التبويب 3: الفرق الآمنة (داخل الخزنة العميقة)
          ======================================================= -->
     <main id="view-squads" class="tab-view hidden">
-      <div class="section-header-row">
+      <div class="section-top-row">
         <div>
-          <h2>الفرق الآمنة (Squads)</h2>
-          <p>غرف عمليات مشفرة محمية بالعلامة المائية وفضّ الجلسة الفوري</p>
+          <h2>الفرق الآمنة</h2>
+          <p>غرف عمليات بالعلامة المائية وفضّ الجلسة الفوري</p>
         </div>
         <button id="btn-new-squad" class="btn-primary-sm">
           <i data-lucide="plus"></i>
-          <span>فرقة جديدة</span>
+          <span>فرقة</span>
         </button>
       </div>
-      <div id="squads-list" class="contacts-stack"></div>
+      <div id="squads-list" class="ios-list"></div>
     </main>
 
     <!-- =======================================================
-         التبويب 3: الملف الشخصي والإعدادات (بطاقات أبل الزجاجية)
+         التبويب 4: الملف الشخصي والإعدادات
          ======================================================= -->
     <main id="view-settings" class="tab-view hidden">
 
-      <!-- بطاقة الملف الشخصي والصورة والهوية -->
-      <div class="glass-card profile-hero-card">
+      <!-- بطاقة الملف الشخصي -->
+      <div class="glass-card profile-card">
         <div class="avatar-editor">
-          <div class="hero-avatar-ring">
-            <img id="settings-avatar-img" src="" alt="الصورة الشخصية" class="hidden" />
+          <div class="hero-avatar">
+            <img id="settings-avatar-img" src="" alt="" class="hidden" />
             <span id="settings-avatar-fallback">ب</span>
           </div>
           <input type="file" id="avatar-file-input" accept="image/*" class="hidden" />
@@ -290,18 +263,15 @@
           </button>
         </div>
 
-        <div class="id-pill-box">
+        <div class="id-bar">
           <code id="my-barq-id-display">BRQ-000000</code>
-          <button id="btn-copy-id" class="btn-icon-xs" title="نسخ الهوية">
-            <i data-lucide="copy"></i>
-          </button>
-          <button id="btn-show-qr" class="btn-icon-xs" title="رمز QR">
-            <i data-lucide="qr-code"></i>
-          </button>
+          <button id="btn-copy-id" class="btn-icon-xs" title="نسخ"><i data-lucide="copy"></i></button>
+          <button id="btn-show-qr" class="btn-icon-xs" title="عرض QR"><i data-lucide="qr-code"></i></button>
+          <button id="btn-scan-qr-settings" class="btn-icon-xs" title="مسح QR بالكاميرا"><i data-lucide="scan-line"></i></button>
         </div>
 
-        <div class="name-edit-row">
-          <input type="text" id="settings-name-input" placeholder="اسمك المستعار" />
+        <div class="inline-row">
+          <input type="text" id="settings-name-input" placeholder="الاسم المستعار" />
           <button id="btn-save-name" class="btn-primary-sm">حفظ</button>
         </div>
 
@@ -311,32 +281,53 @@
         </button>
       </div>
 
-      <!-- بطاقة الخزنة العميقة والأقفال -->
-      <div class="glass-card settings-card">
-        <div class="card-title-row">
+      <!-- خيارات الخزنة العميقة عند تفعيلها -->
+      <div id="vault-quick-controls" class="glass-card settings-section hidden">
+        <div class="section-head">
+          <i data-lucide="lock"></i>
+          <div>
+            <h3>أدوات الخزنة العميقة النشطة</h3>
+            <p>يمكنك أيضاً إغلاق الخزنة بضغطة واحدة على كلمة BarqChat بالأعلى</p>
+          </div>
+        </div>
+        <div class="dual-btns">
+          <button id="btn-panic-camo-settings" class="btn-soft">
+            <i data-lucide="eye-off"></i>
+            <span>تمويه الشاشة</span>
+          </button>
+          <button id="btn-exit-vault-settings" class="btn-outline-danger">
+            <i data-lucide="log-out"></i>
+            <span>إغلاق الخزنة</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- الأقفال ورمز الطوارئ -->
+      <div class="glass-card settings-section">
+        <div class="section-head">
           <i data-lucide="shield"></i>
           <div>
             <h3>الخزنة العميقة والأقفال</h3>
-            <p>اضغط مطوّلاً على شعار BarqChat أو اكتب رمزك في البحث لفتح الخزنة</p>
+            <p>اضغط مطوّلاً على BarqChat أو اكتب رمزك في البحث لفتح الخزنة</p>
           </div>
         </div>
 
         <div class="pin-grid">
           <div class="input-group">
-            <label for="input-surface-pin">قفل الواجهة العادية</label>
-            <input type="password" id="input-surface-pin" maxlength="8" placeholder="اختياري" />
+            <label for="input-surface-pin">قفل التطبيق</label>
+            <input type="password" id="input-surface-pin" maxlength="8" inputmode="numeric" placeholder="اختياري" />
           </div>
           <div class="input-group">
-            <label for="input-vault-pin">رمز الخزنة العميقة</label>
-            <input type="password" id="input-vault-pin" maxlength="8" placeholder="4-8 أرقام" />
+            <label for="input-vault-pin">رمز الخزنة</label>
+            <input type="password" id="input-vault-pin" maxlength="8" inputmode="numeric" placeholder="4-8 أرقام" />
           </div>
           <div class="input-group">
-            <label for="input-duress-pin">رمز الطوارئ الصامت</label>
-            <input type="password" id="input-duress-pin" maxlength="8" placeholder="يصفّر الخزنة بصمت" />
+            <label for="input-duress-pin">رمز الطوارئ</label>
+            <input type="password" id="input-duress-pin" maxlength="8" inputmode="numeric" placeholder="يصفّر بصمت" />
           </div>
         </div>
 
-        <div class="card-actions-row">
+        <div class="inline-row">
           <button id="btn-save-pins" class="btn-primary-sm">حفظ الرموز</button>
           <button id="btn-duress-guide" class="btn-soft-sm">
             <i data-lucide="help-circle"></i>
@@ -345,13 +336,56 @@
         </div>
       </div>
 
-      <!-- بطاقة تطبيق المصادقة بخطوتين (ربط مؤكد لا يخطئ) -->
-      <div class="glass-card settings-card">
-        <div class="card-title-row">
+      <!-- ميزات سيجنال للخصوصية والإشعارات الخارجية -->
+      <div class="glass-card settings-section">
+        <div class="section-head">
+          <i data-lucide="eye-off"></i>
+          <div>
+            <h3>خصوصية سيجنال وإشعارات النظام</h3>
+            <p>تحكم فوري بأمان الشاشة، المرسل المختوم، والإشعارات الخارجية</p>
+          </div>
+        </div>
+
+        <div class="setting-toggle-row">
+          <div>
+            <strong>إشعارات النظام خارج المتصفح</strong>
+            <small id="push-status-label">تصل الإشعارات لشريط الهاتف العلوي</small>
+          </div>
+          <input type="checkbox" id="toggle-push-notifications" class="ios-switch" />
+        </div>
+
+        <div class="setting-toggle-row">
+          <div>
+            <strong>أمان الشاشة (Screen Security)</strong>
+            <small>حجب معاينة المحادثات عند تبديل التطبيقات</small>
+          </div>
+          <input type="checkbox" id="toggle-screen-security" class="ios-switch" checked />
+        </div>
+
+        <div class="setting-toggle-row">
+          <div>
+            <strong>المرسل المختوم (Sealed Sender)</strong>
+            <small>إخفاء هوية المرسل داخل التشفير أثناء العبور</small>
+          </div>
+          <input type="checkbox" id="toggle-sealed-sender" class="ios-switch" checked />
+        </div>
+
+        <div class="setting-toggle-row">
+          <div>
+            <strong>لوحة المفاتيح المتخفية</strong>
+            <small>منع حفظ كلماتك في ذاكرة اقتراحات لوحة المفاتيح</small>
+          </div>
+          <input type="checkbox" id="toggle-incognito-kb" class="ios-switch" checked />
+        </div>
+      </div>
+
+      <!-- تطبيق المصادقة الإلزامي (Authenticator) -->
+      <div class="glass-card settings-section">
+        <div class="section-head">
           <i data-lucide="key-round"></i>
           <div class="flex-1">
             <h3>تطبيق المصادقة (Authenticator)</h3>
-            <p>حماية واستعادة مضمونة بدون بريد إلكتروني أو رقم هاتف</p>
+            <p>مطلوب عند الدخول حتى لو سجلت عبر حساب Google</p>
           </div>
           <span id="totp-status-badge" class="pill-tag">غير مفعّل</span>
         </div>
@@ -361,31 +395,30 @@
           <span>بدء ربط تطبيق المصادقة</span>
         </button>
 
-        <!-- خطوات الربط المؤكد -->
         <div id="totp-setup-panel" class="totp-wizard hidden">
           <div class="wizard-step">
             <span class="step-num">1</span>
-            <p>افتح تطبيق المصادقة في هاتفك (Google / Microsoft Authenticator) عبر الزر المباشر أو امسح الرمز:</p>
+            <p>افتح تطبيق المصادقة مباشرة أو انسخ المفتاح السري أو امسح الرمز:</p>
           </div>
-          <div class="totp-actions-grid">
+          <div class="dual-btns">
             <a id="btn-open-auth-app" href="#" class="btn-primary-sm">
               <i data-lucide="external-link"></i>
-              <span>فتح تطبيق المصادقة تلقائياً</span>
+              <span>فتح التطبيق</span>
             </a>
             <button type="button" id="btn-copy-totp-secret" class="btn-soft-sm">
               <i data-lucide="copy"></i>
-              <span>نسخ المفتاح يدوياً</span>
+              <span>نسخ المفتاح</span>
             </button>
           </div>
-          <div id="totp-qr-box" class="totp-qr-wrap"></div>
+          <div id="totp-qr-box" class="qr-white-box"></div>
           <code id="totp-secret-code" class="secret-mono"></code>
 
           <div class="wizard-step">
             <span class="step-num">2</span>
-            <p>أدخل الرمز المكون من 6 أرقام الذي ظهر داخل تطبيق المصادقة لتأكيد الربط وتفعيل الحماية:</p>
+            <p>أدخل الرمز السداسي من تطبيق المصادقة لتأكيد الربط:</p>
           </div>
-          <div class="name-edit-row">
-            <input type="text" id="totp-verify-input" maxlength="6" inputmode="numeric" placeholder="أدخل الـ 6 أرقام هنا" />
+          <div class="inline-row">
+            <input type="text" id="totp-verify-input" maxlength="6" inputmode="numeric" placeholder="000000" />
             <button type="button" id="btn-verify-enable-totp" class="btn-primary-sm">تأكيد وتفعيل</button>
           </div>
         </div>
@@ -396,28 +429,28 @@
         </button>
       </div>
 
-      <!-- بطاقة الأجهزة المرتبطة وحساب Google -->
-      <div class="glass-card settings-card">
-        <div class="card-title-row">
+      <!-- الأجهزة وحساب Google -->
+      <div class="glass-card settings-section">
+        <div class="section-head">
           <i data-lucide="smartphone"></i>
           <div>
-            <h3>الأجهزة والربط الاحتياطي</h3>
-            <p>إعدام أي جهاز مسروق عن بُعد وتنبيهات الدخول الفورية</p>
+            <h3>الأجهزة المرتبطة والاستعادة</h3>
+            <p>إعدام أي جهاز مسروق عن بُعد وتنبيهات الاختراق</p>
           </div>
         </div>
 
-        <div class="setting-row-line">
+        <div class="setting-toggle-row">
           <div>
-            <strong>ربط حساب Google للاستعادة السريعة</strong>
+            <strong>ربط Google للاستعادة السريعة</strong>
             <small id="google-link-status">غير مرتبط (اختياري)</small>
           </div>
-          <button id="btn-link-google" class="btn-soft-sm">ربط الآن</button>
+          <button id="btn-link-google" class="btn-soft-sm">ربط</button>
         </div>
 
-        <div class="setting-row-line">
+        <div class="setting-toggle-row">
           <div>
-            <strong>تنبيهات محاولات الاختراق الفورية</strong>
-            <small>إشعار فوري عند إدخال كلمة مرور أو رمز خاطئ</small>
+            <strong>تنبيهات محاولات الاختراق</strong>
+            <small>إشعار فوري عند كلمة مرور أو رمز خاطئ</small>
           </div>
           <input type="checkbox" id="toggle-intrusion-alerts" class="ios-switch" checked />
         </div>
@@ -425,43 +458,46 @@
         <div id="devices-list" class="devices-stack"></div>
       </div>
 
-      <!-- بطاقة المظهر، التثبيت، ومن نحن -->
-      <div class="glass-card settings-card">
-        <div class="setting-row-line">
+      <!-- المظهر، التثبيت، التوعية، والخروج -->
+      <div class="glass-card settings-section">
+        <div class="setting-toggle-row">
           <div>
-            <strong>مظهر التطبيق</strong>
-            <small id="theme-label">الوضع الليلي الزجاجي</small>
+            <strong>المظهر</strong>
+            <small id="theme-label">الوضع النهاري الفاتح</small>
           </div>
           <button id="btn-theme-toggle" class="btn-soft-sm">
-            <i data-lucide="sun-moon"></i>
+            <i data-lucide="moon"></i>
             <span>تبديل</span>
           </button>
         </div>
 
-        <div class="setting-row-line">
+        <div class="setting-toggle-row">
           <div>
-            <strong>تثبيت BarqChat كتطبيق على الشاشة</strong>
-            <small>وصول فوري كأي تطبيق أصلي</small>
+            <strong>تثبيت BarqChat كتطبيق</strong>
+            <small>أيقونة مستقلة على الشاشة الرئيسية</small>
           </div>
-          <button id="btn-pwa-install-settings" class="btn-primary-sm">تثبيت كتطبيق</button>
+          <button id="btn-pwa-install-settings" class="btn-primary-sm">تثبيت</button>
         </div>
 
-        <div class="card-actions-row">
-          <button id="btn-open-about" class="btn-soft flex-1">
+        <div class="awareness-card-inline">
+          <i data-lucide="shield-alert"></i>
+          <p id="awareness-text">تُحذف الرسائل والوسائط من الخادم فور وصولها. يُنصح بتفعيل VPN دائماً لإخفاء اتصالك عن مزود الشبكة.</p>
+        </div>
+
+        <div class="dual-btns">
+          <button id="btn-open-about" class="btn-soft">
             <i data-lucide="info"></i>
-            <span>من نحن والخصوصية</span>
+            <span>من نحن</span>
           </button>
-          <button id="btn-logout" class="btn-outline-danger flex-1">
+          <button id="btn-logout" class="btn-outline-danger">
             <i data-lucide="log-out"></i>
-            <span>تسجيل الخروج</span>
+            <span>خروج</span>
           </button>
         </div>
       </div>
     </main>
 
-    <!-- =======================================================
-         شريط التنقل السفلي العائم (Floating Pill Navigation - iOS)
-         ======================================================= -->
+    <!-- شريط التنقل السفلي العائم بأسلوب iOS -->
     <nav class="floating-nav" aria-label="التنقل الرئيسي">
       <button class="nav-pill-btn active" data-view="chats">
         <i data-lucide="message-circle"></i>
@@ -469,8 +505,14 @@
         <span id="nav-unread-dot" class="nav-badge hidden">0</span>
       </button>
 
+      <button class="nav-pill-btn" data-view="calls">
+        <i data-lucide="phone"></i>
+        <span>المكالمات</span>
+        <span id="nav-missed-dot" class="nav-badge hidden">0</span>
+      </button>
+
       <button id="nav-tab-squads" class="nav-pill-btn hidden" data-view="squads">
-        <i data-lucide="shield-alert"></i>
+        <i data-lucide="shield"></i>
         <span>الفرق</span>
       </button>
 
@@ -485,56 +527,59 @@
        3. شاشة المحادثة الكاملة 100% (WhatsApp iOS Fullscreen)
        ========================================================= -->
   <section id="chat-fullscreen" class="chat-fullscreen hidden">
-    <!-- العلامة المائية المضادة للتسريب داخل الفرق -->
     <div id="watermark-layer" class="watermark-layer hidden" aria-hidden="true"></div>
 
-    <!-- رأس المحادثة الزجاجي -->
     <header class="chat-top-bar glass-bar">
       <div class="chat-top-right">
         <button id="btn-chat-back" class="btn-icon-sm" aria-label="رجوع">
           <i data-lucide="arrow-right"></i>
         </button>
 
-        <div class="chat-peer-avatar">
-          <img id="chat-avatar-img" src="" alt="" class="hidden" />
-          <span id="chat-avatar-fallback">ب</span>
-          <span id="chat-online-indicator" class="peer-online-dot hidden"></span>
-        </div>
-
-        <div class="chat-peer-meta">
-          <h3 id="chat-peer-name">اسم المستخدم</h3>
-          <span id="chat-peer-status" class="peer-status-line">---</span>
-        </div>
+        <!-- النقر على الصورة أو الاسم يفتح ملف الشخص المقابل والإجراءات -->
+        <button id="btn-open-peer-profile" class="peer-header-btn">
+          <div class="chat-peer-avatar">
+            <img id="chat-avatar-img" src="" alt="" class="hidden" />
+            <span id="chat-avatar-fallback">ب</span>
+            <span id="chat-online-indicator" class="peer-online-dot hidden"></span>
+          </div>
+          <div class="chat-peer-meta">
+            <h3 id="chat-peer-name">---</h3>
+            <span id="chat-peer-status" class="peer-status-line">---</span>
+          </div>
+        </button>
       </div>
 
       <div class="chat-top-left">
-        <span id="chat-verify-badge" class="verify-pill hidden" title="اتصال مشفر طرف لطرف">
-          <i data-lucide="lock"></i>
-        </span>
-        <button id="btn-nuke-chat" class="btn-icon-danger hidden" title="تدمير المحادثة للطرفين">
-          <i data-lucide="flame"></i>
+        <button id="btn-voice-call" class="btn-icon-sm" title="مكالمة صوتية مشفرة">
+          <i data-lucide="phone"></i>
         </button>
         <button id="btn-disband-squad" class="btn-icon-danger hidden" title="فضّ الفرقة لدى الجميع">
           <i data-lucide="octagon-x"></i>
         </button>
-        <button id="btn-report-peer" class="btn-icon-sm" title="إبلاغ الإدارة">
-          <i data-lucide="flag"></i>
+        <button id="btn-chat-info" class="btn-icon-sm" title="ملف الشخص والإجراءات">
+          <i data-lucide="more-vertical"></i>
         </button>
       </div>
     </header>
 
-    <!-- منطقة الرسائل -->
+    <!-- مؤشر الرسائل ذاتية الاختفاء عند تفعيله -->
+    <div id="disappearing-banner" class="disappear-bar hidden">
+      <i data-lucide="timer"></i>
+      <span id="disappearing-banner-text">الرسائل ذاتية الاختفاء مفعّلة</span>
+    </div>
+
+    <!-- قائمة الرسائل مع فواصل الأيام والتجميع -->
     <div id="messages-container" class="messages-scroll"></div>
 
-    <!-- مؤشر الكتابة أو التسجيل اللحظي -->
+    <!-- مؤشر الكتابة والتسجيل -->
     <div id="typing-indicator" class="typing-pill hidden">
       <span class="dots"><i></i><i></i><i></i></span>
       <span id="typing-text">يكتب الآن...</span>
     </div>
 
-    <!-- شريط قبول/حظر المراسلين الجدد (أسلوب سيجنال) -->
+    <!-- شريط المراسلين الجدد (سيجنال) -->
     <div id="stranger-bar" class="stranger-bar glass-bar hidden">
-      <p>طلب مراسلة جديد من هوية غير مضافة في قائمتك:</p>
+      <p>رسالة جديدة من رقم غير مضاف في جهات اتصالك:</p>
       <div class="stranger-actions">
         <button id="btn-accept-stranger" class="btn-primary-sm">قبول</button>
         <button id="btn-block-stranger" class="btn-outline-danger">حظر</button>
@@ -542,23 +587,30 @@
       </div>
     </div>
 
-    <!-- شريط الرد المقتبس (Reply) -->
-    <div id="reply-bar" class="reply-bar hidden">
-      <div class="reply-accent"></div>
-      <div class="reply-info">
+    <!-- شريط الرد المقتبس -->
+    <div id="reply-bar" class="context-bar hidden">
+      <div class="context-accent"></div>
+      <div class="context-info">
         <strong id="reply-sender-name">---</strong>
         <span id="reply-preview-text">---</span>
       </div>
-      <button id="btn-cancel-reply" class="btn-icon-xs" aria-label="إلغاء الرد">
-        <i data-lucide="x"></i>
-      </button>
+      <button id="btn-cancel-reply" class="btn-icon-xs"><i data-lucide="x"></i></button>
     </div>
 
-    <!-- شريط الإدخال السفلي العائم -->
+    <!-- شريط تعديل الرسالة -->
+    <div id="edit-bar" class="context-bar hidden">
+      <div class="context-accent edit"></div>
+      <div class="context-info">
+        <strong>تعديل الرسالة</strong>
+        <span id="edit-preview-text">---</span>
+      </div>
+      <button id="btn-cancel-edit" class="btn-icon-xs"><i data-lucide="x"></i></button>
+    </div>
+
+    <!-- شريط الإدخال السفلي -->
     <footer class="chat-composer glass-bar">
       <input type="file" id="file-input" class="hidden" />
 
-      <!-- شريط التسجيل الصوتي النشط -->
       <div id="voice-recording-bar" class="voice-rec-bar hidden">
         <div class="rec-live">
           <span class="rec-pulse"></span>
@@ -569,37 +621,211 @@
           <span>مرة واحدة</span>
         </label>
         <div class="rec-btns">
-          <button id="btn-voice-cancel" class="btn-icon-danger" title="إلغاء">
-            <i data-lucide="trash-2"></i>
-          </button>
-          <button id="btn-voice-send" class="btn-send-circle" title="إرسال الصوت">
-            <i data-lucide="send"></i>
-          </button>
+          <button id="btn-voice-cancel" class="btn-icon-danger"><i data-lucide="trash-2"></i></button>
+          <button id="btn-voice-send" class="btn-send-circle"><i data-lucide="send"></i></button>
         </div>
       </div>
 
-      <!-- صف الكتابة والملفات -->
       <div id="text-composer-row" class="composer-row">
-        <button id="btn-attach-file" class="btn-icon-sm" title="إرسال صورة أو فيديو أو ملف">
-          <i data-lucide="paperclip"></i>
-        </button>
-        <button id="btn-once-mode" class="btn-icon-sm" title="عرض الصورة لمرة واحدة">
-          <i data-lucide="circle-dot"></i>
-        </button>
-        <textarea id="msg-input" rows="1" placeholder="اكتب رسالة مشفرة..."></textarea>
-        <button id="btn-voice-record" class="btn-icon-sm" title="تسجيل رسالة صوتية">
-          <i data-lucide="mic"></i>
-        </button>
-        <button id="btn-send-msg" class="btn-send-circle" title="إرسال">
-          <i data-lucide="send"></i>
-        </button>
+        <button id="btn-attach-file" class="btn-icon-sm" title="صورة أو ملف"><i data-lucide="plus"></i></button>
+        <button id="btn-once-mode" class="btn-icon-sm" title="عرض لمرة واحدة"><i data-lucide="circle-dot"></i></button>
+        <textarea id="msg-input" rows="1" placeholder="رسالة مشفرة..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+        <button id="btn-voice-record" class="btn-icon-sm" title="تسجيل صوتي"><i data-lucide="mic"></i></button>
+        <button id="btn-send-msg" class="btn-send-circle" title="إرسال"><i data-lucide="send"></i></button>
       </div>
     </footer>
   </section>
 
   <!-- =========================================================
-       4. النوافذ المنبثقة الزجاجية
+       4. شاشة ملف الشخص المقابل والإجراءات (Peer Profile)
        ========================================================= -->
+  <div id="peer-profile-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide glass-card">
+      <div class="modal-header">
+        <h3>معلومات جهة الاتصال</h3>
+        <button class="btn-icon-xs modal-close" data-close="peer-profile-modal"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="peer-profile-hero">
+          <div class="hero-avatar">
+            <img id="peer-prof-avatar-img" src="" alt="" class="hidden" />
+            <span id="peer-prof-avatar-fallback">ب</span>
+          </div>
+          <h3 id="peer-prof-name">---</h3>
+          <code id="peer-prof-id" class="secret-mono">BRQ-000000</code>
+          <span id="peer-prof-status" class="peer-prof-sub">---</span>
+        </div>
+
+        <div class="peer-quick-actions">
+          <button id="btn-peer-call" class="quick-act-btn">
+            <i data-lucide="phone"></i>
+            <span>اتصال</span>
+          </button>
+          <button id="btn-peer-pin" class="quick-act-btn">
+            <i data-lucide="pin"></i>
+            <span id="peer-pin-label">تثبيت</span>
+          </button>
+          <button id="btn-peer-mute" class="quick-act-btn">
+            <i data-lucide="bell-off"></i>
+            <span id="peer-mute-label">كتم</span>
+          </button>
+        </div>
+
+        <!-- الرسائل ذاتية الاختفاء -->
+        <div class="profile-option-box">
+          <div class="opt-label">
+            <i data-lucide="timer"></i>
+            <div>
+              <strong>الرسائل ذاتية الاختفاء</strong>
+              <small>تحذف الرسائل الجديدة تلقائياً بعد المدة المحددة</small>
+            </div>
+          </div>
+          <select id="peer-disappear-select" class="clean-select">
+            <option value="0">إيقاف</option>
+            <option value="86400000">24 ساعة</option>
+            <option value="604800000">7 أيام</option>
+          </select>
+        </div>
+
+        <!-- رقم الأمان (بأسلوب سيجنال 60 رقماً) -->
+        <div id="peer-safety-box" class="profile-option-box column">
+          <div class="opt-label">
+            <i data-lucide="shield-check"></i>
+            <div class="flex-1">
+              <strong>رقم الأمان (Safety Number)</strong>
+              <small>قارن هذه الأرقام مع زميلك للتأكد من عدم وجود أي اعتراض</small>
+            </div>
+            <span id="peer-verified-badge" class="pill-tag hidden">تم التحقق</span>
+          </div>
+          <div id="peer-safety-number" class="safety-number-grid"></div>
+          <button id="btn-toggle-verify-safety" class="btn-soft-sm btn-full">تمييز كجهة اتصال موثّقة</button>
+        </div>
+
+        <!-- إجراءات الحماية والرقابة ضد الطرف المقابل -->
+        <div class="profile-danger-list">
+          <button id="btn-peer-nuke" class="danger-row-btn">
+            <i data-lucide="flame"></i>
+            <span>تدمير المحادثة للطرفين (مسح فوري عندك وعنده)</span>
+          </button>
+          <button id="btn-peer-clear" class="danger-row-btn">
+            <i data-lucide="trash-2"></i>
+            <span>حذف المحادثة من جهازي</span>
+          </button>
+          <button id="btn-peer-block" class="danger-row-btn">
+            <i data-lucide="ban"></i>
+            <span id="peer-block-label">حظر هذا الرقم</span>
+          </button>
+          <button id="btn-peer-report" class="danger-row-btn">
+            <i data-lucide="flag"></i>
+            <span>رفع بلاغ للإدارة ضد هذا الحساب</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       5. شاشة المكالمة الصوتية الحية (iOS Voice Call Overlay)
+       ========================================================= -->
+  <div id="voice-call-overlay" class="call-overlay hidden">
+    <div class="call-card glass-card">
+      <div class="call-enc-badge">
+        <i data-lucide="lock"></i>
+        <span>مكالمة صوتية مشفرة طرف لطرف</span>
+      </div>
+
+      <div class="call-avatar-pulse">
+        <div class="hero-avatar xl">
+          <img id="call-avatar-img" src="" alt="" class="hidden" />
+          <span id="call-avatar-fallback">ب</span>
+        </div>
+      </div>
+
+      <h2 id="call-peer-name">---</h2>
+      <p id="call-status-text">جاري الاتصال...</p>
+      <span id="call-timer-text" class="call-timer hidden">00:00</span>
+
+      <!-- أزرار المكالمة الواردة -->
+      <div id="call-incoming-actions" class="call-actions hidden">
+        <button id="btn-call-reject" class="call-circle-btn red" title="رفض">
+          <i data-lucide="phone-off"></i>
+        </button>
+        <button id="btn-call-accept" class="call-circle-btn green" title="رد">
+          <i data-lucide="phone"></i>
+        </button>
+      </div>
+
+      <!-- أزرار المكالمة الجارية -->
+      <div id="call-active-actions" class="call-actions hidden">
+        <button id="btn-call-mute" class="call-circle-btn soft" title="كتم الميكروفون">
+          <i data-lucide="mic"></i>
+        </button>
+        <button id="btn-call-hangup" class="call-circle-btn red" title="إنهاء المكالمة">
+          <i data-lucide="phone-off"></i>
+        </button>
+        <button id="btn-call-speaker" class="call-circle-btn soft" title="مكبر الصوت">
+          <i data-lucide="volume-2"></i>
+        </button>
+      </div>
+    </div>
+    <audio id="remote-call-audio" autoplay playsinline></audio>
+  </div>
+
+  <!-- =========================================================
+       6. شريط إجراءات الرسالة (التفاعلات، الرد، النسخ، التعديل، الحذف)
+       ========================================================= -->
+  <div id="msg-action-modal" class="modal-backdrop hidden">
+    <div class="action-sheet glass-card">
+      <div class="reactions-bar">
+        <button class="react-btn" data-emoji="❤️">❤️</button>
+        <button class="react-btn" data-emoji="👍">👍</button>
+        <button class="react-btn" data-emoji="😂">😂</button>
+        <button class="react-btn" data-emoji="😮">😮</button>
+        <button class="react-btn" data-emoji="🙏">🙏</button>
+      </div>
+      <div class="sheet-actions-list">
+        <button id="act-msg-reply" class="sheet-row"><i data-lucide="corner-up-left"></i><span>رد على الرسالة</span></button>
+        <button id="act-msg-copy" class="sheet-row"><i data-lucide="copy"></i><span>نسخ النص</span></button>
+        <button id="act-msg-edit" class="sheet-row hidden"><i data-lucide="pencil"></i><span>تعديل الرسالة</span></button>
+        <button id="act-msg-del-me" class="sheet-row danger"><i data-lucide="trash"></i><span>حذف لدي فقط</span></button>
+        <button id="act-msg-del-all" class="sheet-row danger hidden"><i data-lucide="trash-2"></i><span>حذف لدى الجميع</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       7. النوافذ المساندة (ماسح QR، عارض الصور، القوائم)
+       ========================================================= -->
+
+  <!-- ماسح رمز QR المدمج بالكاميرا -->
+  <div id="qr-scanner-modal" class="modal-backdrop hidden">
+    <div class="modal-card glass-card">
+      <div class="modal-header">
+        <h3>مسح رمز هوية BarqChat</h3>
+        <button id="btn-close-qr-scanner" class="btn-icon-xs"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body text-center">
+        <div class="scanner-viewport">
+          <video id="qr-video" playsinline muted></video>
+          <div class="scanner-frame"></div>
+          <canvas id="qr-canvas" class="hidden"></canvas>
+        </div>
+        <p class="modal-desc">وجّه الكاميرا نحو رمز QR الخاص بزميلك لفتح محادثته فوراً.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- عارض الصور بملء الشاشة (Lightbox) -->
+  <div id="lightbox-modal" class="lightbox-backdrop hidden">
+    <div class="lightbox-top">
+      <button id="btn-close-lightbox" class="btn-icon-sm"><i data-lucide="x"></i></button>
+      <a id="btn-lightbox-download" href="#" download="image.jpg" class="btn-primary-sm">
+        <i data-lucide="download"></i>
+        <span>حفظ</span>
+      </a>
+    </div>
+    <img id="lightbox-img" src="" alt="" />
+  </div>
 
   <!-- محادثة جديدة -->
   <div id="new-chat-modal" class="modal-backdrop hidden">
@@ -609,18 +835,24 @@
         <button class="btn-icon-xs modal-close" data-close="new-chat-modal"><i data-lucide="x"></i></button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">أدخل رقم هوية بارق (6 أرقام) لبدء المراسلة الفورية:</p>
-        <input type="text" id="peer-id-input" placeholder="مثال: BRQ-482910" autocomplete="off" />
-        <button id="btn-start-chat" class="btn-primary btn-full">فتح المحادثة</button>
+        <p class="modal-desc">أدخل رقم هوية بارق (6 أرقام) أو امسح رمز QR بكاميرا هاتفك:</p>
+        <input type="text" id="peer-id-input" placeholder="BRQ-482910" autocomplete="off" />
+        <div class="dual-btns">
+          <button id="btn-scan-qr-from-new" class="btn-soft">
+            <i data-lucide="scan-line"></i>
+            <span>مسح QR</span>
+          </button>
+          <button id="btn-start-chat" class="btn-primary-sm">فتح المحادثة</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- إنشاء فرقة آمنة -->
+  <!-- فرقة آمنة جديدة -->
   <div id="new-squad-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
-        <h3>تشكيل فرقة آمنة (Squad)</h3>
+        <h3>تشكيل فرقة آمنة</h3>
         <button class="btn-icon-xs modal-close" data-close="new-squad-modal"><i data-lucide="x"></i></button>
       </div>
       <div class="modal-body">
@@ -629,19 +861,19 @@
           <input type="text" id="squad-name-input" placeholder="مثال: غرفة المتابعة" />
         </div>
         <div class="input-group">
-          <label for="squad-members-input">أرقام هويات الأعضاء (افصل بينها بفاصلة)</label>
+          <label for="squad-members-input">أرقام الأعضاء (افصل بفاصلة)</label>
           <textarea id="squad-members-input" rows="3" placeholder="BRQ-102938, BRQ-482910"></textarea>
         </div>
-        <button id="btn-create-squad" class="btn-primary btn-full">إنشاء الفرقة الآن</button>
+        <button id="btn-create-squad" class="btn-primary btn-full">تشكيل الفرقة</button>
       </div>
     </div>
   </div>
 
-  <!-- إدخال رمز PIN -->
+  <!-- إدخال رمز PIN / TOTP -->
   <div id="pin-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
-        <h3 id="pin-modal-title">إدخال الرمز السري</h3>
+        <h3 id="pin-modal-title">إدخال الرمز</h3>
         <button class="btn-icon-xs modal-close" data-close="pin-modal"><i data-lucide="x"></i></button>
       </div>
       <div class="modal-body">
@@ -670,7 +902,7 @@
     </div>
   </div>
 
-  <!-- رمز QR -->
+  <!-- عرض رمز QR الذكي للهوية -->
   <div id="qr-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card text-center">
       <div class="modal-header">
@@ -680,6 +912,7 @@
       <div class="modal-body">
         <div id="qr-visual-box" class="qr-white-box"></div>
         <code id="qr-id-text" class="secret-mono"></code>
+        <p class="modal-desc">يمكن مسحه بكاميرا هاتفك العادية أو عبر الماسح المدمج داخل BarqChat.</p>
       </div>
     </div>
   </div>
@@ -688,13 +921,12 @@
   <div id="duress-guide-modal" class="modal-backdrop hidden">
     <div class="modal-card glass-card">
       <div class="modal-header">
-        <h3>دليل استخدام رمز الطوارئ الصامت</h3>
+        <h3>دليل رمز الطوارئ الصامت</h3>
         <button class="btn-icon-xs modal-close" data-close="duress-guide-modal"><i data-lucide="x"></i></button>
       </div>
       <div class="modal-body prose-text">
         <p><strong>متى تستخدمه؟</strong> فقط إذا أُجبرت تحت الضغط أو التفتيش على فتح الخزنة العميقة أمام شخص آخر.</p>
-        <p><strong>ماذا يحدث فوراً؟</strong> عند إدخال رمز الطوارئ، يقوم النظام بمسح جميع محادثات الخزنة والفرق من جهازك في أجزاء من الثانية ويفتح لك خزنة فارغة تماماً دون إظهار أي رسالة خطأ.</p>
-        <p><strong>تنبيه:</strong> احرص أن يكون مختلفاً عن رمز الخزنة الاعتيادي لأن المسح فوري ولا رجعة فيه.</p>
+        <p><strong>ماذا يحدث فوراً؟</strong> عند إدخاله، يمسح التطبيق جميع محادثات الخزنة والفرق من جهازك في أجزاء من الثانية ويفتح خزنة فارغة تماماً بصمت.</p>
       </div>
     </div>
   </div>
@@ -703,19 +935,19 @@
   <div id="about-modal" class="modal-backdrop hidden">
     <div class="modal-card modal-wide glass-card">
       <div class="modal-header">
-        <h3>من نحن وسياسة الخصوصية — BarqChat</h3>
+        <h3>من نحن وسياسة الخصوصية</h3>
         <button class="btn-icon-xs modal-close" data-close="about-modal"><i data-lucide="x"></i></button>
       </div>
       <div class="modal-body prose-text">
-        <h4>رسالتنا</h4>
-        <p><strong>BarqChat</strong> منصة تواصل وطنية مستقلة أطلقها أبناء الوطن لخدمة الصحفيين ومنتسبي الجيش الوطني والشرعية، لتوفير بيئة مراسلة آمنة وسريعة بعيداً عن رقابة وتجسس الميليشيات التي تسيطر على قطاع الاتصالات.</p>
-        <p>يقوم المشروع بجهود ذاتية وتوجيهية دون أي دعم مادي، ونأمل أن تحظى هذه المبادرة باهتمام ودعم الجهات الرسمية المختصة وعلى رأسها <strong>وزارة الاتصالات</strong> مستقبلاً.</p>
+        <h4>رسالتنا الوطنية</h4>
+        <p><strong>BarqChat</strong> مشروع تقني وطني مستقل أطلقه أبناء الوطن لخدمة الصحفيين ومنتسبي الجيش الوطني والشرعية، لتوفير بيئة تواصل آمنة وسريعة بعيداً عن رقابة وتجسس الميليشيات التي تسيطر على قطاع الاتصالات.</p>
+        <p>تُقدَّم هذه المنصة بجهود ذاتية وتوجيهية دون أي دعم مادي، ونأمل أن تحظى مستقبلاً بدعم الجهات الرسمية المختصة وعلى رأسها <strong>وزارة الاتصالات</strong>.</p>
 
-        <h4>سياسة الخصوصية الصارمة</h4>
+        <h4>التزامنا التقني الصارم</h4>
         <ul>
-          <li><strong>صفر تخزين سحابي:</strong> تُشفر الرسائل والصور والتسجيلات الصوتية في هاتفك وتُحذف من خادم النقل تلقائياً فور وصولها لجهاز المستلم.</li>
-          <li><strong>خصوصية الهوية:</strong> نعتمد أرقاماً عشوائية من 6 خانات (<code>BRQ-XXXXXX</code>) دون طلب رقم هاتف أو بريد إلكتروني، وحتى عند استخدام تسجيل الدخول عبر Google للاستعادة فإننا لا نحفظ بريدك في قواعد بياناتنا.</li>
-          <li><strong>مسؤولية المستخدم:</strong> نوصي دائماً بتفعيل VPN موثوق وعدم فتح أي ملفات مضغوطة أو تنفيذية إلا من مصادر موثوقة تماماً.</li>
+          <li><strong>صفر تخزين سحابي:</strong> تُشفَّر رسائلك ووسائطك على جهازك وتُحذف تلقائياً من الخادم فور وصولها، وتعمل المكالمات الصوتية عبر اتصال مباشر مشفر.</li>
+          <li><strong>المرسل المختوم وأمان الشاشة:</strong> إخفاء هوية المرسل داخل الحزمة المشفرة، وحجب معاينة المحادثات في قائمة التطبيقات.</li>
+          <li><strong>حماية مزدوجة:</strong> حتى عند استخدام Google للاستعادة، يبقى تطبيق المصادقة إلزامياً متى ما قمت بتفعيله.</li>
         </ul>
       </div>
     </div>
@@ -730,7 +962,7 @@
       </div>
       <div class="modal-body">
         <input type="text" id="report-target-id" readonly />
-        <textarea id="report-reason" rows="3" placeholder="اكتب سبب البلاغ بوضوح..."></textarea>
+        <textarea id="report-reason" rows="3" placeholder="اشرح سبب البلاغ بوضوح..."></textarea>
         <button id="btn-submit-report" class="btn-outline-danger btn-full">إرسال البلاغ</button>
       </div>
     </div>
@@ -744,7 +976,7 @@
         <button id="btn-close-once-viewer" class="btn-icon-xs"><i data-lucide="x"></i></button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">ستُمسح هذه الصورة نهائياً بمجرد إغلاق النافذة.</p>
+        <p class="modal-desc">تُمسح هذه الصورة نهائياً بمجرد إغلاق النافذة.</p>
         <img id="once-viewer-img" src="" alt="" class="once-preview-img" oncontextmenu="return false;" />
       </div>
     </div>
@@ -753,9 +985,10 @@
   <!-- الإشعارات العائمة -->
   <div id="toast-container" class="toast-container"></div>
 
-  <!-- مكتبة أيقونات Lucide العالمية + مكتبة QR + محرك التطبيق -->
+  <!-- المكتبات العالمية الخفيفة: Lucide Icons + QRCode + jsQR Scanner -->
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>
