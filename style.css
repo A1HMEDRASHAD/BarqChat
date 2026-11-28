@@ -1,6 +1,6 @@
 /* =========================================================
-   BarqChat v5 — Emerald iOS Glassmorphism & Translucent Chat Cards
-   الهوية الخضراء الزمردية + فقاعات دردشة زجاجية + صور دائرية
+   BarqChat v6 — Emerald iOS Glassmorphism & Pro Video Call UI
+   الهوية الخضراء الزمردية + فقاعات دردشة زجاجية + مكالمات فيديو احترافية
    ========================================================= */
 
 :root {
@@ -681,7 +681,6 @@ input:focus, textarea:focus {
   padding-bottom: calc(96px + env(safe-area-inset-bottom));
 }
 
-/* البحث الذكي والفلاتر */
 .search-header-block {
   padding: 6px 16px 10px;
   display: flex;
@@ -793,7 +792,6 @@ input:focus, textarea:focus {
 .glass-chat-card:hover { background: var(--glass-card-hover); }
 .glass-chat-card:active { transform: scale(0.978); }
 
-/* صور دائرية قياسية في الدردشات وجهات الاتصال */
 .avatar-circle {
   width: 48px;
   height: 48px;
@@ -904,7 +902,6 @@ input:focus, textarea:focus {
 
 .avatar-editor { position: relative; }
 
-/* صورة دائرية كبيرة (114px) في صفحتك الشخصية وفي صفحة ملف الشخص المقابل */
 .hero-avatar.round-xl {
   width: 114px;
   height: 114px;
@@ -1067,7 +1064,7 @@ input:focus, textarea:focus {
 }
 
 /* =========================================================
-   شريط التنقل السفلي العائم (الدردشات | جهات اتصالي | المكالمات | الفرق | الإعدادات)
+   شريط التنقل السفلي العائم
    ========================================================= */
 
 .floating-nav {
@@ -1176,7 +1173,6 @@ input:focus, textarea:focus {
 }
 .peer-header-btn:hover { background: var(--bg-hover); }
 
-/* صورة دائرية قياسية في رأس المحادثة */
 .chat-peer-avatar {
   width: 40px;
   height: 40px;
@@ -1235,7 +1231,6 @@ input:focus, textarea:focus {
 .pinned-info strong { font-size: 0.72rem; color: var(--accent); }
 .pinned-info span { font-size: 0.79rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* منطقة الرسائل وفقاعاتها الزجاجية الفخمة */
 .messages-scroll {
   flex: 1;
   min-height: 0;
@@ -1312,7 +1307,6 @@ input:focus, textarea:focus {
 
 .msg-sender { font-size: 0.72rem; font-weight: 700; color: var(--accent); margin-bottom: 3px; padding: 0 6px; }
 
-/* بطاقة الرسالة الزجاجية الشفافة بأسلوب آيفون */
 .msg-bubble {
   padding: 10px 14px 7px;
   border-radius: 22px;
@@ -1705,56 +1699,208 @@ input:focus, textarea:focus {
 .picker-item .avatar-circle { width: 38px; height: 38px; font-size: 0.95rem; }
 
 /* =========================================================
-   5. شاشة المكالمة الصوتية والمرئية الحية (مستمرة في الخلفية + ثلاثية)
+   5. شاشة المكالمة الاحترافية (فيديو كامل + إخفاء تلقائي + سحب + تصغير)
    ========================================================= */
 
 .call-overlay {
   position: fixed;
   inset: 0;
   z-index: 1350;
-  background: linear-gradient(160deg, rgba(6, 22, 18, 0.96), rgba(14, 38, 32, 0.97));
-  backdrop-filter: blur(28px);
+  background: radial-gradient(circle at 50% 24%, #0f2c24 0%, #061410 68%, #030a08 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 20px;
   color: #ffffff;
+  overflow: hidden;
+  transition: border-radius 0.28s var(--ease-spring), box-shadow 0.28s ease;
 }
 
+/* مسرح الفيديو بملء الشاشة بالكامل */
 .call-video-stage {
   position: fixed;
   inset: 0;
   z-index: 1;
-  background: #040d0b;
+  background: #020806;
+  cursor: pointer;
 }
+
 .remote-videos-grid {
   width: 100%;
   height: 100%;
   display: grid;
   grid-template-columns: 1fr;
 }
-.remote-videos-grid.two-peers { grid-template-rows: 1fr 1fr; }
-.remote-video-tile { width: 100%; height: 100%; object-fit: cover; }
-
-.local-pip-video {
-  position: fixed;
-  top: calc(16px + env(safe-area-inset-top));
-  left: 16px;
-  width: 104px;
-  height: 146px;
-  border-radius: 18px;
-  object-fit: cover;
-  border: 2px solid rgba(255, 255, 255, 0.45);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
-  z-index: 3;
+.remote-videos-grid.two-peers {
+  grid-template-rows: 1fr 1fr;
+  gap: 2px;
+  background: #000000;
 }
 
+.remote-video-tile {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000000;
+  transition: object-fit 0.2s ease;
+}
+.call-overlay.fit-contain .remote-video-tile {
+  object-fit: contain;
+}
+
+/* تنبيه حالة الطرف الآخر (كتم الصوت / إيقاف الكاميرا) */
+.call-peer-state-pill {
+  position: fixed;
+  top: calc(74px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 6px 14px;
+  border-radius: 99px;
+  background: rgba(15, 23, 22, 0.74);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  animation: scaleIn 0.22s var(--ease-spring);
+}
+
+/* نافذة كاميرتك العائمة القابلة للسحب لزوايا الشاشة الأربع */
+.local-pip-wrap {
+  position: fixed;
+  top: calc(74px + env(safe-area-inset-top));
+  left: 14px;
+  width: 106px;
+  height: 152px;
+  z-index: 8;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #0b1412;
+  border: 2px solid rgba(255, 255, 255, 0.34);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.local-pip-wrap.dragging {
+  cursor: grabbing;
+  transform: scale(1.04);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.68);
+}
+.local-pip-wrap.snapping {
+  transition: left 0.3s var(--ease-spring), top 0.3s var(--ease-spring), transform 0.2s ease;
+}
+
+.local-pip-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+.local-pip-video.mirrored {
+  transform: scaleX(-1);
+}
+
+.pip-mini-flip {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+.pip-mini-flip svg.lucide { width: 14px; height: 14px; }
+
+/* الشريط العلوي الشفاف (HUD) */
+.call-top-hud {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 7;
+  padding: calc(14px + env(safe-area-inset-top)) 14px 20px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.24) 65%, transparent 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  transition: opacity 0.28s ease, transform 0.28s var(--ease-spring);
+}
+
+.call-hud-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+.call-hud-btn:hover { background: rgba(255, 255, 255, 0.24); }
+.call-hud-btn svg.lucide { width: 18px; height: 18px; }
+
+.call-hud-center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+.call-overlay.video-mode .call-hud-center {
+  opacity: 1;
+}
+
+.call-hud-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  max-width: 100%;
+}
+.call-hud-title-row span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-lock-ic { width: 13px !important; height: 13px !important; color: #34d399; }
+
+#call-hud-sub {
+  font-family: var(--font-latin);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #a7f3d0;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
+}
+
+/* بطاقة المكالمة الصوتية والرنين — تختفي تلقائياً فور بدء الفيديو */
 .call-card {
   position: relative;
-  z-index: 2;
-  width: min(100%, 380px);
-  padding: 30px 20px;
+  z-index: 4;
+  width: min(100%, 340px);
+  padding: 28px 20px;
+  margin-bottom: 84px;
   border-radius: 30px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -1762,8 +1908,16 @@ input:focus, textarea:focus {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   text-align: center;
+  transition: opacity 0.25s ease, transform 0.28s var(--ease-spring);
+}
+
+.call-overlay.video-mode .call-card {
+  opacity: 0;
+  transform: scale(0.9);
+  pointer-events: none;
+  position: absolute;
 }
 
 .call-enc-badge {
@@ -1774,7 +1928,7 @@ input:focus, textarea:focus {
   border-radius: 99px;
   background: rgba(0, 168, 132, 0.22);
   color: #6ee7b7;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 600;
 }
 .call-enc-badge svg.lucide { width: 14px; height: 14px; }
@@ -1782,12 +1936,12 @@ input:focus, textarea:focus {
 .call-participants-row { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 6px 0; }
 .call-participant-pill { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .call-participant-pill .hero-avatar {
-  width: 82px;
-  height: 82px;
+  width: 86px;
+  height: 86px;
   border-radius: 50%;
   background: var(--accent-grad);
   color: #ffffff;
-  font-size: 1.9rem;
+  font-size: 2rem;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -1802,14 +1956,163 @@ input:focus, textarea:focus {
 .call-card p { font-size: 0.87rem; color: #cbd5e1; }
 .call-timer { font-family: var(--font-latin); font-size: 1.15rem; font-weight: 700; color: #34d399; }
 
-.call-actions { margin-top: 12px; display: flex; align-items: center; justify-content: center; gap: 12px; }
-.call-actions.wrap { flex-wrap: wrap; max-width: 280px; }
-.call-circle-btn { width: 54px; height: 54px; border-radius: 50%; color: #ffffff; }
-.call-circle-btn svg.lucide { width: 22px; height: 22px; }
-.call-circle-btn.red { background: #ef4444; box-shadow: 0 10px 24px rgba(239, 68, 68, 0.42); }
-.call-circle-btn.green { background: #00a884; box-shadow: 0 10px 24px rgba(0, 168, 132, 0.42); }
-.call-circle-btn.soft { background: rgba(255, 255, 255, 0.14); }
+/* كبسولة أزرار التحكم السفلية العائمة (أسلوب فيس تايم / واتساب) */
+.call-controls-dock {
+  position: fixed;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  max-width: calc(100vw - 20px);
+  padding: 10px 14px;
+  border-radius: 99px;
+  background: rgba(12, 22, 19, 0.64);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
+  transition: opacity 0.28s ease, transform 0.28s var(--ease-spring);
+}
+
+.call-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.call-actions.dock-row {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.call-circle-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+.call-circle-btn svg.lucide { width: 20px; height: 20px; }
+.call-circle-btn.red { background: #ef4444; box-shadow: 0 8px 20px rgba(239, 68, 68, 0.42); }
+.call-circle-btn.green { background: #00a884; box-shadow: 0 8px 20px rgba(0, 168, 132, 0.42); }
+.call-circle-btn.soft { background: rgba(255, 255, 255, 0.15); }
 .call-circle-btn.soft.active { background: #ffffff; color: #0f172a; }
+.call-circle-btn.soft.sharing { background: #00a884; color: #ffffff; }
+
+/* الإخفاء التلقائي النظيف لأدوات التحكم بعد 4 ثوانٍ في مكالمة الفيديو */
+.call-overlay.video-mode.hud-hidden .call-top-hud {
+  opacity: 0;
+  transform: translateY(-22px);
+  pointer-events: none;
+}
+.call-overlay.video-mode.hud-hidden .call-controls-dock {
+  opacity: 0;
+  transform: translateX(-50%) translateY(30px);
+  pointer-events: none;
+}
+
+/* وضع التصغير للعودة لقراءة المحادثات أثناء استمرار المكالمة */
+.call-overlay.minimized {
+  inset: auto;
+  top: calc(64px + env(safe-area-inset-top));
+  left: 12px;
+  width: 224px;
+  height: auto;
+  padding: 0;
+  border-radius: 99px;
+  background: rgba(8, 24, 19, 0.92);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  z-index: 1200;
+}
+
+.call-overlay.minimized.video-mode {
+  width: 138px;
+  height: 196px;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.36);
+}
+
+.call-overlay.minimized .call-top-hud,
+.call-overlay.minimized .call-card,
+.call-overlay.minimized .call-controls-dock,
+.call-overlay.minimized .local-pip-wrap,
+.call-overlay.minimized .call-peer-state-pill {
+  display: none !important;
+}
+
+.call-overlay.minimized .call-video-stage {
+  position: absolute;
+  inset: 0;
+}
+
+.call-mini-controls {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.call-overlay.minimized.video-mode .call-mini-controls {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.78), transparent);
+  padding: 16px 8px 8px;
+}
+
+.mini-expand-area {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 6px;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 4px 6px;
+}
+.mini-expand-area span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-expand-area strong {
+  font-family: var(--font-latin);
+  color: #34d399;
+  font-size: 0.74rem;
+  flex-shrink: 0;
+}
+.call-overlay.minimized.video-mode #call-mini-label {
+  display: none;
+}
+
+.mini-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+  animation: pulseRec 1.4s infinite;
+}
+
+.mini-hangup-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #ef4444;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+.mini-hangup-btn svg.lucide { width: 15px; height: 15px; }
 
 /* =========================================================
    6. شريط إجراءات الرسالة، ماسح QR، عارض الصور، والنوافذ
@@ -1970,6 +2273,11 @@ input:focus, textarea:focus {
   .safety-number-grid { grid-template-columns: repeat(3, 1fr); }
   .nav-pill-btn { padding: 8px 9px; font-size: 0.74rem; gap: 4px; }
   .nav-pill-btn svg.lucide { width: 16px; height: 16px; }
+  .call-controls-dock { padding: 8px 10px; }
+  .call-actions.dock-row { gap: 6px; }
+  .call-circle-btn { width: 44px; height: 44px; }
+  .call-circle-btn svg.lucide { width: 18px; height: 18px; }
+  .local-pip-wrap { width: 96px; height: 138px; }
 }
 
 @keyframes cardRise {
