@@ -1,7 +1,13 @@
 /* =========================================================
-   BarqChat v2 — محرك التشفير السريع وضغط الوسائط (crypto-media.js)
-   Web Crypto AES-256-GCM + Smart Image/Voice Compression + TOTP
+   BarqChat v3 — المحرك التشفيري، الوسائط، المكالمات الصوتية، وماسح QR
+   Web Crypto AES-256-GCM + Safety Number + Audio-Only WebRTC + jsQR
    ========================================================= */
+
+const VOICE_ICE_SERVERS = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' }
+];
 
 function arrayBufferToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -45,7 +51,7 @@ function base32ToBytes(base32) {
 }
 
 /* =========================================================
-   1. حزمة التشفير العتادي فائق السرعة (2ms)
+   1. حزمة التشفير فائق السرعة ورقم الأمان (CryptoKit)
    ========================================================= */
 
 export const CryptoKit = {
@@ -55,27 +61,24 @@ export const CryptoKit = {
     return bufferToHex(hash);
   },
 
-  // تجزئة فورية لكلمات المرور والرموز السرية دون إبطاء معالج الهاتف
-  async hashSecret(secret, salt = 'barqchat-v2') {
+  async hashSecret(secret, salt = 'barqchat-v3') {
     return this.sha256Hex(`${salt}::${String(secret)}`);
   },
 
-  // توليد هوية بارق رقمية نظيفة وسهلة الحفظ من 6 أرقام (BRQ-XXXXXX)
+  // هوية بارق رقمية نظيفة من 6 أرقام فقط (BRQ-XXXXXX)
   generateBarqId() {
     const rand = new Uint32Array(1);
     crypto.getRandomValues(rand);
-    const sixDigits = String(100000 + (rand[0] % 900000));
-    return `BRQ-${sixDigits}`;
+    return `BRQ-${String(100000 + (rand[0] % 900000))}`;
   },
 
-  // معرّف فريد للجهاز الحالي
   generateDeviceId() {
     const rand = new Uint8Array(5);
     crypto.getRandomValues(rand);
     return `DEV-${bufferToHex(rand).toUpperCase()}`;
   },
 
-  // توليد زوج مفاتيح RSA-OAEP + AES-256-GCM لتشفير الرسائل والوسائط من طرف لطرف
+  // زوج مفاتيح RSA-OAEP (2048-bit) لتشفير الرسائل والوسائط من طرف لطرف
   async generateAsymmetricKeys() {
     const keyPair = await crypto.subtle.generateKey(
       {
@@ -95,7 +98,7 @@ export const CryptoKit = {
     };
   },
 
-  // تشفير أي نص أو صورة أو تسجيل صوتي بمفتاح المستلم العام في أجزاء من الثانية
+  // التشفير الهجين (AES-256-GCM + RSA-OAEP) مع دعم المرسل المختوم
   async encryptPayload(publicKeyBase64, plainText) {
     const pubKey = await crypto.subtle.importKey(
       'spki',
@@ -132,7 +135,6 @@ export const CryptoKit = {
     };
   },
 
-  // فك التشفير بالمفتاح الخاص المحفوظ داخل جهاز المستلم فقط
   async decryptPayload(privateKeyBase64, payload) {
     const privKey = await crypto.subtle.importKey(
       'pkcs8',
@@ -165,7 +167,27 @@ export const CryptoKit = {
     return new TextDecoder().decode(plainBuf);
   },
 
-  // توليد مفتاح تطبيق المصادقة (TOTP Base32)
+  // توليد رقم الأمان بأسلوب سيجنال (60 رقماً موزعة على 12 مجموعة × 5 أرقام)
+  async generateSafetyNumber(idA, pubA = '', idB = '', pubB = '') {
+    const pair = [
+      `${idA}:${String(pubA).slice(0, 64)}`,
+      `${idB}:${String(pubB).slice(0, 64)}`
+    ].sort().join('|');
+
+    const h1 = await this.sha256Hex(`safety-v3-a:${pair}`);
+    const h2 = await this.sha256Hex(`safety-v3-b:${h1}:${pair}`);
+    const combined = h1 + h2; // 128 خانة ست عشرية
+
+    const blocks = [];
+    for (let i = 0; i < 12; i++) {
+      const slice = combined.slice(i * 8, i * 8 + 8);
+      const num = parseInt(slice, 16) % 100000;
+      blocks.push(String(num).padStart(5, '0'));
+    }
+    return blocks;
+  },
+
+  // مفتاح تطبيق المصادقة (TOTP Base32)
   generateTOTPSecret() {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     const rand = new Uint8Array(16);
@@ -177,14 +199,12 @@ export const CryptoKit = {
     return secret;
   },
 
-  // رابط الفتح المباشر لتطبيقات المصادقة (Google / Microsoft Authenticator)
   buildTotpUri(secret, barqId) {
     const label = encodeURIComponent(`BarqChat (${barqId})`);
     const issuer = encodeURIComponent('BarqChat');
     return `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&digits=6&period=30`;
   },
 
-  // التحقق الفعلي من الرمز السداسي لتأكيد ربط تطبيق المصادقة قبل تفعيله
   async verifyTOTP(secret, inputCode) {
     const cleanCode = String(inputCode || '').replace(/\s+/g, '');
     if (!/^\d{6}$/.test(cleanCode)) return false;
@@ -220,16 +240,14 @@ export const CryptoKit = {
 };
 
 /* =========================================================
-   2. محرك ضغط الصور والملفات لدعم الاتصال الضعيف (MediaKit)
+   2. ضغط الصور والوسائط للاتصال الضعيف + أدوات التنسيق
    ========================================================= */
 
 export const MediaKit = {
-  // ضغط الصورة الشخصية إلى 160x160 (< 12 كيلوبايت) لسرعة التحميل الفورية
   compressAvatar(file) {
     return this._resizeImage(file, 160, 0.72, true);
   },
 
-  // ضغط صور الدردشة تلقائياً لتعمل بسرعة البرق حتى على شبكات 3G الضعيفة
   compressChatImage(file) {
     return this._resizeImage(file, 1080, 0.76, false);
   },
@@ -266,8 +284,7 @@ export const MediaKit = {
           const canvas = document.createElement('canvas');
           canvas.width = dw;
           canvas.height = dh;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+          canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
 
           const dataUrl = canvas.toDataURL('image/jpeg', quality);
           const approxBytes = Math.round((dataUrl.length * 3) / 4);
@@ -284,11 +301,10 @@ export const MediaKit = {
     });
   },
 
-  // تحويل التسجيلات الصوتية والملفات القياسية إلى DataURL لنقلها عبر الممر المشفر
   fileToDataUrl(fileOrBlob, maxBytes = 2.6 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
       if (fileOrBlob.size > maxBytes) {
-        return reject(new Error('حجم الملف يتجاوز 2.5 ميجابايت — يُنصح بضغطه لسرعة الإرسال على الشبكة الضعيفة.'));
+        return reject(new Error('حجم الملف يتجاوز 2.5 ميجابايت — يُنصح بضغطه لسرعة الوصول على الاتصال الضعيف.'));
       }
       const reader = new FileReader();
       reader.onerror = () => reject(new Error('تعذر تجهيز الملف للإرسال.'));
@@ -300,15 +316,32 @@ export const MediaKit = {
 
 export function formatFileSize(bytes) {
   if (!bytes || bytes < 1024) return `${bytes || 0} بايت`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} كيلوبايت`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} ميجابايت`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ك.ب`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} م.ب`;
 }
 
 export function formatDuration(sec) {
   const s = Math.max(0, Math.floor(sec || 0));
-  const mins = String(Math.floor(s / 60)).padStart(2, '0');
-  const secs = String(s % 60).padStart(2, '0');
-  return `${mins}:${secs}`;
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function formatDayDivider(ts) {
+  const d = new Date(ts || Date.now());
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+
+  if (d.toDateString() === today.toDateString()) return 'اليوم';
+  if (d.toDateString() === yesterday.toDateString()) return 'أمس';
+  return d.toLocaleDateString('ar-SA', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+export function extractBarqIdFromText(raw) {
+  const str = String(raw || '').trim().toUpperCase();
+  const match = str.match(/BRQ-\d{6}/);
+  if (match) return match[0];
+  if (/^\d{6}$/.test(str)) return `BRQ-${str}`;
+  return null;
 }
 
 export function inspectFileSafety(fileName = '', mimeType = '') {
@@ -319,65 +352,37 @@ export function inspectFileSafety(fileName = '', mimeType = '') {
     'apk', 'exe', 'msi', 'bat', 'cmd', 'sh', 'ps1', 'vbs', 'scr', 'jar', 'dmg', 'pkg', 'html', 'htm', 'js'
   ];
   const archiveExts = ['zip', 'rar', '7z', 'tar', 'gz'];
-  const imageExts = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
-  const videoExts = ['mp4', 'webm', 'mov', 'mkv'];
-  const audioExts = ['mp3', 'wav', 'ogg', 'm4a', 'webm'];
 
   if (dangerousExts.includes(ext)) {
     return {
       kind: 'executable',
       level: 'warn',
       icon: 'alert-triangle',
-      guidance: 'تنبيه أمني: ملف تنفيذي أو برمجي — لا تقم بفتحه أو تثبيته إلا إذا كنت تثق بالمرسل ثقة تامة.'
+      guidance: 'تنبيه أمني: ملف تنفيذي — لا تفتحه أو تثبّته إلا إذا كنت تثق بالمرسل ثقة تامة.'
     };
   }
-
   if (archiveExts.includes(ext)) {
     return {
       kind: 'archive',
       level: 'warn',
       icon: 'archive',
-      guidance: 'ملف مضغوط: افحص محتوياته بحذر قبل الفتح ولا تشغّل أي ملفات تنفيذية بداخله.'
+      guidance: 'ملف مضغوط: افحص محتوياته بحذر قبل الفتح.'
     };
   }
-
-  if (mimeType.startsWith('image/') || imageExts.includes(ext)) {
-    return {
-      kind: 'image',
-      level: 'safe',
-      icon: 'image',
-      guidance: 'صورة مشفرة — جاهزة للعرض أو الحفظ على جهازك.'
-    };
+  if (mimeType.startsWith('image/')) {
+    return { kind: 'image', level: 'safe', icon: 'image', guidance: 'صورة مشفرة — جاهزة للعرض والحفظ.' };
   }
-
-  if (mimeType.startsWith('video/') || videoExts.includes(ext)) {
-    return {
-      kind: 'video',
-      level: 'safe',
-      icon: 'film',
-      guidance: 'مقطع فيديو مشفر — جاهز للتحميل على جهازك.'
-    };
+  if (mimeType.startsWith('video/')) {
+    return { kind: 'video', level: 'safe', icon: 'film', guidance: 'مقطع فيديو مشفر — جاهز للتحميل.' };
   }
-
-  if (mimeType.startsWith('audio/') || audioExts.includes(ext)) {
-    return {
-      kind: 'audio',
-      level: 'safe',
-      icon: 'music',
-      guidance: 'ملف صوتي مشفر — جاهز للاستماع أو الحفظ.'
-    };
+  if (mimeType.startsWith('audio/')) {
+    return { kind: 'audio', level: 'safe', icon: 'music', guidance: 'ملف صوتي مشفر — جاهز للحفظ.' };
   }
-
-  return {
-    kind: 'document',
-    level: 'safe',
-    icon: 'file-text',
-    guidance: 'مستند مشفر — جاهز للتحميل على جهازك.'
-  };
+  return { kind: 'document', level: 'safe', icon: 'file-text', guidance: 'مستند مشفر — جاهز للتحميل على جهازك.' };
 }
 
 /* =========================================================
-   3. مسجّل الصوت الخفيف للاتصال الضعيف (VoiceRecorder)
+   3. مسجّل الصوت الخفيف للرسائل الصوتية (VoiceRecorder)
    ========================================================= */
 
 export class VoiceRecorder {
@@ -393,31 +398,22 @@ export class VoiceRecorder {
 
   async start() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      throw new Error('المتصفح لا يدعم تسجيل الصوت أو أن الرابط لا يعمل عبر HTTPS.');
+      throw new Error('المتصفح لا يدعم تسجيل الصوت أو أن الموقع لا يعمل عبر HTTPS.');
     }
     this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        channelCount: 1
-      }
+      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
     });
     this.chunks = [];
     this.seconds = 0;
 
-    const preferred = [
-      'audio/webm;codecs=opus',
-      'audio/webm',
-      'audio/mp4',
-      'audio/ogg;codecs=opus'
-    ];
+    const preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
     this.mimeType = preferred.find((t) => MediaRecorder.isTypeSupported(t)) || '';
 
-    const options = { audioBitsPerSecond: 24000 }; // 24kbps لصوت واضح وحجم صغير جداً
-    if (this.mimeType) options.mimeType = this.mimeType;
+    const opts = { audioBitsPerSecond: 24000 };
+    if (this.mimeType) opts.mimeType = this.mimeType;
 
     try {
-      this.mediaRecorder = new MediaRecorder(this.stream, options);
+      this.mediaRecorder = new MediaRecorder(this.stream, opts);
     } catch (_) {
       this.mediaRecorder = new MediaRecorder(this.stream);
     }
@@ -470,31 +466,355 @@ export class VoiceRecorder {
 }
 
 /* =========================================================
-   4. نغمات التنبيه الفورية الناعمة (بأسلوب iOS بدون ملفات خارجية)
+   4. ماسح رمز QR المدمج بالكاميرا (QRScanner)
+   ========================================================= */
+
+export class QRScanner {
+  constructor() {
+    this.stream = null;
+    this.rafId = null;
+    this.active = false;
+  }
+
+  async start(videoEl, canvasEl, onDetected, onError) {
+    this.stop();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (onError) onError('الكاميرا غير مدعومة في هذا المتصفح.');
+      return;
+    }
+    if (typeof window.jsQR !== 'function') {
+      if (onError) onError('جاري تحميل مكتبة المسح، حاول بعد ثوانٍ.');
+      return;
+    }
+
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false
+      });
+      videoEl.srcObject = this.stream;
+      await videoEl.play();
+      this.active = true;
+
+      const ctx = canvasEl.getContext('2d', { willReadFrequently: true });
+      const scanFrame = () => {
+        if (!this.active) return;
+        if (videoEl.readyState === videoEl.HAVE_ENOUGH_DATA) {
+          canvasEl.width = videoEl.videoWidth;
+          canvasEl.height = videoEl.videoHeight;
+          ctx.drawImage(videoEl, 0, 0, canvasEl.width, canvasEl.height);
+          const imageData = ctx.getImageData(0, 0, canvasEl.width, canvasEl.height);
+          const code = window.jsQR(imageData.data, imageData.width, imageData.height, {
+            inversionAttempts: 'dontInvert'
+          });
+          if (code && code.data) {
+            const barqId = extractBarqIdFromText(code.data);
+            if (barqId) {
+              this.stop(videoEl);
+              if (onDetected) onDetected(barqId);
+              return;
+            }
+          }
+        }
+        this.rafId = requestAnimationFrame(scanFrame);
+      };
+      this.rafId = requestAnimationFrame(scanFrame);
+    } catch (err) {
+      this.stop(videoEl);
+      if (onError) onError('تعذر فتح الكاميرا — يرجى السماح بصلاحية الكاميرا للمتصفح.');
+    }
+  }
+
+  stop(videoEl = null) {
+    this.active = false;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+    }
+    if (videoEl) {
+      try { videoEl.srcObject = null; } catch (_) {}
+    }
+  }
+}
+
+/* =========================================================
+   5. محرك المكالمات الصوتية المشفرة الحية (VoiceCallEngine)
+   ========================================================= */
+
+export class VoiceCallEngine {
+  constructor(options) {
+    this.sendSignal = options.sendSignal;
+    this.audioEl = options.audioEl;
+    this.onStateChange = options.onStateChange || (() => {});
+    this.onTimerTick = options.onTimerTick || (() => {});
+    this.onEnded = options.onEnded || (() => {});
+
+    this.pc = null;
+    this.localStream = null;
+    this.peerId = null;
+    this.callId = null;
+    this.direction = null; // 'out' | 'in'
+    this.pendingIce = [];
+    this.muted = false;
+    this.speaker = true;
+    this.timerId = null;
+    this.seconds = 0;
+  }
+
+  isActive() {
+    return Boolean(this.callId);
+  }
+
+  async startOutgoingCall(peerId, callId) {
+    this.cleanup(false);
+    this.peerId = peerId;
+    this.callId = callId;
+    this.direction = 'out';
+    this.seconds = 0;
+
+    await this._prepareMediaAndPC();
+    const offer = await this.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+    await this.pc.setLocalDescription(offer);
+
+    this.onStateChange('calling');
+    await this.sendSignal(peerId, {
+      type: 'call_offer',
+      callId,
+      sdp: offer.sdp
+    });
+  }
+
+  async acceptIncomingCall(peerId, callId, offerSdp) {
+    this.cleanup(false);
+    this.peerId = peerId;
+    this.callId = callId;
+    this.direction = 'in';
+    this.seconds = 0;
+
+    await this._prepareMediaAndPC();
+    await this.pc.setRemoteDescription({ type: 'offer', sdp: offerSdp });
+    await this._flushPendingIce();
+
+    const answer = await this.pc.createAnswer();
+    await this.pc.setLocalDescription(answer);
+
+    this.onStateChange('connecting');
+    await this.sendSignal(peerId, {
+      type: 'call_answer',
+      callId,
+      sdp: answer.sdp
+    });
+  }
+
+  async handleSignal(signal) {
+    if (!signal || (this.callId && signal.callId && signal.callId !== this.callId)) return;
+
+    if (signal.type === 'call_answer' && this.pc) {
+      if (this.pc.signalingState === 'have-local-offer') {
+        await this.pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
+        await this._flushPendingIce();
+      }
+      return;
+    }
+
+    if (signal.type === 'call_ice' && signal.candidate) {
+      if (this.pc && this.pc.remoteDescription && this.pc.remoteDescription.type) {
+        try { await this.pc.addIceCandidate(new RTCIceCandidate(signal.candidate)); } catch (_) {}
+      } else {
+        this.pendingIce.push(signal.candidate);
+      }
+      return;
+    }
+
+    if (signal.type === 'call_hangup' || signal.type === 'call_reject') {
+      const reason = signal.type === 'call_reject' ? 'rejected' : 'remote_ended';
+      this.endCall(false, reason);
+    }
+  }
+
+  async _prepareMediaAndPC() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('المتصفح لا يدعم المكالمات الصوتية.');
+    }
+    this.localStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false
+    });
+
+    this.pc = new RTCPeerConnection({ iceServers: VOICE_ICE_SERVERS });
+    this.localStream.getTracks().forEach((track) => this.pc.addTrack(track, this.localStream));
+
+    this.pc.onicecandidate = (e) => {
+      if (e.candidate && this.peerId && this.callId) {
+        this.sendSignal(this.peerId, {
+          type: 'call_ice',
+          callId: this.callId,
+          candidate: e.candidate.toJSON()
+        }).catch(() => {});
+      }
+    };
+
+    this.pc.ontrack = (e) => {
+      if (this.audioEl && e.streams && e.streams[0]) {
+        this.audioEl.srcObject = e.streams[0];
+        this.audioEl.volume = this.speaker ? 1.0 : 0.45;
+        this.audioEl.play().catch(() => {});
+      }
+    };
+
+    this.pc.onconnectionstatechange = () => {
+      if (!this.pc) return;
+      const st = this.pc.connectionState;
+      if (st === 'connected') {
+        this.onStateChange('connected');
+        this._startTimer();
+      } else if (st === 'failed' || st === 'disconnected' || st === 'closed') {
+        this.endCall(false, 'connection_lost');
+      }
+    };
+  }
+
+  async _flushPendingIce() {
+    while (this.pendingIce.length > 0 && this.pc) {
+      const c = this.pendingIce.shift();
+      try { await this.pc.addIceCandidate(new RTCIceCandidate(c)); } catch (_) {}
+    }
+  }
+
+  _startTimer() {
+    if (this.timerId) return;
+    this.seconds = 0;
+    this.onTimerTick(0);
+    this.timerId = setInterval(() => {
+      this.seconds++;
+      this.onTimerTick(this.seconds);
+    }, 1000);
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.localStream) {
+      this.localStream.getAudioTracks().forEach((t) => { t.enabled = !this.muted; });
+    }
+    return this.muted;
+  }
+
+  toggleSpeaker() {
+    this.speaker = !this.speaker;
+    if (this.audioEl) {
+      this.audioEl.volume = this.speaker ? 1.0 : 0.4;
+    }
+    return this.speaker;
+  }
+
+  endCall(notifyPeer = true, reason = 'ended') {
+    const peer = this.peerId;
+    const callId = this.callId;
+    const duration = this.seconds;
+    const dir = this.direction;
+
+    if (notifyPeer && peer && callId) {
+      this.sendSignal(peer, { type: 'call_hangup', callId }).catch(() => {});
+    }
+
+    this.cleanup(false);
+    if (peer) {
+      this.onEnded({ peerId: peer, callId, duration, direction: dir, reason });
+    }
+  }
+
+  cleanup(clearHandlers = false) {
+    clearInterval(this.timerId);
+    this.timerId = null;
+    if (this.pc) {
+      try { this.pc.onconnectionstatechange = null; this.pc.close(); } catch (_) {}
+      this.pc = null;
+    }
+    if (this.localStream) {
+      this.localStream.getTracks().forEach((t) => t.stop());
+      this.localStream = null;
+    }
+    if (this.audioEl) {
+      try { this.audioEl.srcObject = null; } catch (_) {}
+    }
+    this.peerId = null;
+    this.callId = null;
+    this.pendingIce = [];
+    this.muted = false;
+    this.speaker = true;
+    this.seconds = 0;
+    if (clearHandlers) {
+      this.onStateChange = () => {};
+      this.onEnded = () => {};
+    }
+  }
+}
+
+/* =========================================================
+   6. النغمات الناعمة ونغمة الرنين للمكالمات (SoundKit)
    ========================================================= */
 
 export const SoundKit = {
+  _ringTimer: null,
+
   playIncoming() {
     try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
       const now = ctx.currentTime;
-
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(740, now);
-      osc.frequency.exponentialRampToValueAtTime(987.77, now + 0.11);
-
+      osc.frequency.setValueAtTime(760, now);
+      osc.frequency.exponentialRampToValueAtTime(1020, now + 0.11);
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-
+      gain.gain.exponentialRampToValueAtTime(0.07, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
-      osc.stop(now + 0.25);
+      osc.stop(now + 0.24);
     } catch (_) {}
+  },
+
+  startRingtone(mode = 'incoming') {
+    this.stopRingtone();
+    const beep = () => {
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = new Ctx();
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        const freq = mode === 'incoming' ? 523.25 : 440;
+        osc.frequency.setValueAtTime(freq, now);
+        if (mode === 'incoming') {
+          osc.frequency.setValueAtTime(659.25, now + 0.18);
+        }
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.48);
+      } catch (_) {}
+    };
+    beep();
+    this._ringTimer = setInterval(beep, mode === 'incoming' ? 1800 : 2600);
+  },
+
+  stopRingtone() {
+    if (this._ringTimer) {
+      clearInterval(this._ringTimer);
+      this._ringTimer = null;
+    }
   }
 };
