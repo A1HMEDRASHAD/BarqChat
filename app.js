@@ -1,7 +1,7 @@
 /* =========================================================
-   BarqChat v5 — المحرك اللحظي المتكامل (app.js)
-   Instant Boot + Live Presence + Outbox Queue + Smart Auth
-   Cloud Contacts Tab + Glass Bubbles + Advanced Groups + 3-Way Calls
+   BarqChat v6 Turbo — المحرك الفوري للإنترنت الضعيف (app.js)
+   Zero-Fetch PublicKeys Cache + Multi-Device Compression
+   ICE-Batched 3-Way Calls + Instant Boot + Cloud Contacts
    ========================================================= */
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
@@ -50,6 +50,7 @@ const STORE = {
   PREFS: 'barq_v5_prefs',
   SURFACE_CHATS: 'barq_v5_surface_chats',
   VAULT_CHATS: 'barq_v5_vault_chats',
+  KEY_CACHE: 'barq_v6_key_cache',
   OUTBOX: 'barq_v5_outbox',
   CALLS: 'barq_v5_calls',
   BLOCKED: 'barq_v5_blocked',
@@ -63,8 +64,8 @@ const state = {
   authMode: 'login',
   appMode: 'surface',      // 'surface' | 'vault'
   activeTab: 'chats',      // 'chats' | 'contacts' | 'calls' | 'squads' | 'settings'
-  session: null,           // { username, name, bio, avatar, totpEnabled, totpSecret, googleLinked, googleUidHash }
-  device: null,            // { deviceId, label, publicKey, privateKey }
+  session: null,
+  device: null,
   prefs: {
     pushEnabled: false,
     uiSounds: true,
@@ -80,12 +81,14 @@ const state = {
     broadcast: null
   },
   chats: { surface: {}, vault: {} },
-  outbox: [],              // صندوق صادر فوري لضمان عدم ضياع أي رسالة في أول ثانية
+  keyCache: {},            // username -> { devices: [{ deviceId, publicKey, ts }], fetchedAt }
+  callTargetCache: {},     // username -> { deviceIds: string[], fetchedAt }
+  outbox: [],
   callsLog: [],
   missedCallsCount: 0,
   blockedIds: [],
-  onlineMap: {},           // username -> { online: boolean, lastSeen: number }
-  presenceSubs: {},        // username -> unsubscribe fn
+  onlineMap: {},
+  presenceSubs: {},
   activeChatKey: null,
   unreadWhileScrolled: 0,
   searchQuery: '',
@@ -250,7 +253,7 @@ function showUploadStatus(show, text = 'جاري ضغط وتشفير المرف�
 }
 
 /* ---------------------------------------------------------
-   4. التخزين المحلي الدائم وإعدادات الخصوصية والمظهر
+   4. التخزين المحلي الدائم وكاش المفاتيح السريع (Zero-Fetch)
    --------------------------------------------------------- */
 function saveJSON(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
@@ -303,6 +306,7 @@ async function ensureLocalDevice() {
 function loadLocalData() {
   state.chats.surface = loadJSON(STORE.SURFACE_CHATS, null) || loadJSON('barq_v4_surface_chats', {});
   state.chats.vault = loadJSON(STORE.VAULT_CHATS, null) || loadJSON('barq_v4_vault_chats', {});
+  state.keyCache = loadJSON(STORE.KEY_CACHE, {});
   state.outbox = loadJSON(STORE.OUTBOX, []);
   state.callsLog = loadJSON(STORE.CALLS, []);
   state.blockedIds = loadJSON(STORE.BLOCKED, []);
@@ -380,7 +384,72 @@ function applyTheme(theme) {
 }
 
 /* ---------------------------------------------------------
-   5. مزامنة جهات الاتصال الموثوقة والمراقبة اللحظية للاتصال
+   5. محرك المفاتيح الخفيف (publicKeys) — سرعة فائقة بدون تحميل بيانات المستخدم
+   --------------------------------------------------------- */
+async function publishMyPublicKey() {
+  if (!state.fbReady || !state.session || !state.device) return;
+  try {
+    await set(ref(db, `publicKeys/${state.session.username}/${state.device.deviceId}`), {
+      pk: state.device.publicKey,
+      ts: Date.now()
+    });
+  } catch (_) {}
+}
+
+async function fetchTargetDeviceKeysFromNetwork(targetUsername) {
+  await ensureFirebaseAuth();
+  let entries = [];
+
+  // 1. القراءة من المسار الخفيف جداً publicKeys (< 400 بايت)
+  try {
+    const pkSnap = await get(ref(db, `publicKeys/${targetUsername}`));
+    const pkVal = pkSnap.val();
+    if (pkVal && typeof pkVal === 'object') {
+      entries = Object.entries(pkVal)
+        .filter(([, v]) => v && v.pk)
+        .map(([deviceId, v]) => ({ deviceId, publicKey: v.pk, ts: v.ts || 0 }));
+    }
+  } catch (_) {}
+
+  // 2. بديل تلقائي للحسابات القديمة التي لم تفتح الإصدار 6 بعد (يُقرأ devices فقط دون جهات الاتصال)
+  if (entries.length === 0) {
+    try {
+      const devSnap = await get(ref(db, `users/${targetUsername}/devices`));
+      const devs = devSnap.val() || {};
+      entries = Object.entries(devs)
+        .filter(([, d]) => d && !d.killCommand && d.publicKey)
+        .map(([deviceId, d]) => ({ deviceId, publicKey: d.publicKey, ts: d.lastSeen || 0 }));
+    } catch (_) {}
+  }
+
+  // ترتيب من الأحدث للأقدم والاكتفاء بأحدث 3 أجهزة نشطة لمنع إغراق الإنترنت الضعيف
+  entries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  const trimmed = entries.slice(0, 3);
+
+  if (trimmed.length > 0) {
+    state.keyCache[targetUsername] = { devices: trimmed, fetchedAt: Date.now() };
+    saveJSON(STORE.KEY_CACHE, state.keyCache);
+  }
+  return trimmed;
+}
+
+async function getTargetDeviceKeysFast(targetUsername, forceRefresh = false) {
+  const cached = state.keyCache[targetUsername];
+  const now = Date.now();
+
+  if (!forceRefresh && cached && Array.isArray(cached.devices) && cached.devices.length > 0) {
+    // تحديث صامت في الخلفية إذا مرّ أكثر من 5 دقائق دون تعطيل إرسال رسالتك الآن
+    if (now - (cached.fetchedAt || 0) > 300000) {
+      fetchTargetDeviceKeysFromNetwork(targetUsername).catch(() => {});
+    }
+    return cached.devices;
+  }
+
+  return fetchTargetDeviceKeysFromNetwork(targetUsername);
+}
+
+/* ---------------------------------------------------------
+   6. مزامنة جهات الاتصال الموثوقة والمراقبة اللحظية للاتصال
    --------------------------------------------------------- */
 async function syncContactToCloud(chat) {
   if (!state.fbReady || !state.session || !chat || chat.isSquad || chat.pendingApproval) return;
@@ -429,7 +498,6 @@ function subscribeToSinglePeerPresence(peerUsername) {
     if (state.activeTab === 'contacts') renderSavedContactsList();
   });
 
-  // قراءة آخر نشاط من عقدة activity كاحتياطي لحالة آخر ظهور
   get(ref(db, `activity/${peerUsername}/lastActive`)).then((s) => {
     if (s.exists() && !state.onlineMap[peerUsername]?.lastSeen) {
       state.onlineMap[peerUsername] = {
@@ -484,18 +552,7 @@ async function pullTrustedContactsFromCloud(showToast = false) {
 
       if (!entry.isGroup) {
         subscribeToSinglePeerPresence(cid);
-        get(ref(db, `users/${cid}`)).then((uSnap) => {
-          const u = uSnap.val();
-          if (!u) return;
-          if (!entry.alias && u.name) entry.name = u.name;
-          if (u.avatar !== undefined) entry.avatar = u.avatar || '';
-          if (u.bio !== undefined) entry.bio = u.bio || '';
-          persistChats('surface');
-          if (state.appMode === 'surface') {
-            renderContactsList();
-            if (state.activeTab === 'contacts') renderSavedContactsList();
-          }
-        }).catch(() => {});
+        getTargetDeviceKeysFast(cid).catch(() => {});
       }
     }
 
@@ -511,7 +568,7 @@ async function pullTrustedContactsFromCloud(showToast = false) {
 }
 
 /* ---------------------------------------------------------
-   6. الإعدادات العامة من Firebase (الدعوات، النطاقات، التنبيهات)
+   7. الإعدادات العامة من Firebase (الدعوات، النطاقات، التنبيهات)
    --------------------------------------------------------- */
 function isDomainAuthorized() {
   const allowed = state.config.authorizedDomains;
@@ -550,7 +607,7 @@ function subscribeGlobalConfig() {
 }
 
 /* ---------------------------------------------------------
-   7. تسجيل الدخول الذكي جداً + إنشاء الحساب + Google + TOTP
+   8. تسجيل الدخول الذكي جداً + إنشاء الحساب + Google + TOTP
    --------------------------------------------------------- */
 function switchAuthTab(mode) {
   state.authMode = mode;
@@ -606,7 +663,6 @@ function handleSmartUsernameTyping(inputEl, hintEl, suggestBtn = null) {
           hintEl.className = 'field-hint ok';
         }
       } else {
-        // وضع تسجيل الدخول: نظام ذكي يفهم المستخدم فوراً
         if (exists) {
           hintEl.textContent = `تم التعرف على الحساب @${raw} ✓`;
           hintEl.className = 'field-hint ok';
@@ -716,32 +772,34 @@ async function registerIdentity(password, googleUidHash = null, forcedUsername =
     await runTransaction(ref(db, `invites/${validatedInvite}/usedCount`), (c) => (c || 0) + 1);
   }
 
-  await set(ref(db, `users/${username}`), {
-    name: displayName,
-    bio: '',
-    avatar: '',
-    passHash,
-    publicKey: dev.publicKey,
-    createdAt: now,
-    banned: false,
-    burned: false,
-    invitedBy: validatedInvite || null,
-    totpEnabled: false,
-    totpSecret: null,
-    googleLinked: Boolean(googleUidHash),
-    devices: {
-      [dev.deviceId]: {
-        label: dev.label,
-        publicKey: dev.publicKey,
-        addedAt: now,
-        lastSeen: now,
-        killCommand: false
+  await Promise.all([
+    set(ref(db, `users/${username}`), {
+      name: displayName,
+      bio: '',
+      avatar: '',
+      passHash,
+      publicKey: dev.publicKey,
+      createdAt: now,
+      banned: false,
+      burned: false,
+      invitedBy: validatedInvite || null,
+      totpEnabled: false,
+      totpSecret: null,
+      googleLinked: Boolean(googleUidHash),
+      devices: {
+        [dev.deviceId]: {
+          label: dev.label,
+          publicKey: dev.publicKey,
+          addedAt: now,
+          lastSeen: now,
+          killCommand: false
+        }
       }
-    }
-  });
-
-  if (googleUidHash) await set(ref(db, `recoveryIndex/${googleUidHash}`), { username });
-  await set(ref(db, `activity/${username}`), { lastActive: now, createdAt: now, name: displayName });
+    }),
+    set(ref(db, `publicKeys/${username}/${dev.deviceId}`), { pk: dev.publicKey, ts: now }),
+    set(ref(db, `activity/${username}`), { lastActive: now, createdAt: now, name: displayName }),
+    googleUidHash ? set(ref(db, `recoveryIndex/${googleUidHash}`), { username }) : Promise.resolve()
+  ]);
 
   state.session = {
     username,
@@ -804,13 +862,19 @@ async function completeUserLogin(username, user, dev, googleUidHash = null) {
   const isKnown = Boolean(existingDevices[dev.deviceId] && !existingDevices[dev.deviceId].killCommand);
   const now = Date.now();
 
-  await set(ref(db, `users/${username}/devices/${dev.deviceId}`), {
-    label: dev.label,
-    publicKey: dev.publicKey,
-    addedAt: existingDevices[dev.deviceId]?.addedAt || now,
-    lastSeen: now,
-    killCommand: false
-  });
+  await Promise.all([
+    set(ref(db, `users/${username}/devices/${dev.deviceId}`), {
+      label: dev.label,
+      publicKey: dev.publicKey,
+      addedAt: existingDevices[dev.deviceId]?.addedAt || now,
+      lastSeen: now,
+      killCommand: false
+    }),
+    set(ref(db, `publicKeys/${username}/${dev.deviceId}`), {
+      pk: dev.publicKey,
+      ts: now
+    })
+  ]);
 
   if (!isKnown && Object.keys(existingDevices).length > 0) {
     await push(ref(db, `alerts/${username}`), {
@@ -877,8 +941,8 @@ async function handleGoogleAuth() {
 }
 
 /* ---------------------------------------------------------
-   8. الإقلاع الخاطف مع شاشة «جاري تأمين الاتصال...»
-      + الاتصال اللحظي من أول ثانية + صندوق الصادر الفوري
+   9. الإقلاع الخاطف مع شاشة «جاري تأمين الاتصال...»
+      + الاتصال اللحظي + نشر المفتاح العام الخفيف
    --------------------------------------------------------- */
 async function openAppShellInstant() {
   await ensureLocalDevice();
@@ -976,11 +1040,11 @@ async function connectRealtimeInBackground() {
   try {
     await ensureFirebaseAuth();
 
-    // مراقبة حالة اتصال Firebase الحية لإعادة تثبيت الحضور وإرسال الصادر فور استقرار الشبكة
     onValue(ref(db, '.info/connected'), (snap) => {
       state.fbConnected = Boolean(snap.val());
       if (state.fbConnected && state.session) {
         registerPresenceHeartbeat();
+        publishMyPublicKey();
         flushOutboxQueue();
       }
     });
@@ -991,31 +1055,23 @@ async function connectRealtimeInBackground() {
     const { username } = state.session;
     const dev = await ensureLocalDevice();
 
-    // بدء المستمعين اللحظيين والمراقبة الجماعية لجهات الاتصال فوراً (في نفس اللحظة)
+    // بدء المستمعين اللحظيين ونشر المفتاح العام الخفيف فوراً
     startRealtimeListeners();
+    publishMyPublicKey();
     watchAllTrustedContactsPresence();
     flushOutboxQueue();
 
     // التحقق الصامت من حالة الجهاز والحساب
-    const [devSnap, userSnap] = await Promise.all([
+    const [devSnap, bannedSnap] = await Promise.all([
       get(ref(db, `users/${username}/devices/${dev.deviceId}`)),
-      get(ref(db, `users/${username}`))
+      get(ref(db, `users/${username}/banned`))
     ]);
 
     if (devSnap.exists() && devSnap.val().killCommand) {
       return executeSelfDestruct('تم إعدام هذا الجهاز عن بُعد.');
     }
-    const uData = userSnap.val();
-    if (uData) {
-      if (uData.banned) return executeSelfDestruct('تم إيقاف هذا الحساب من الإدارة.');
-      state.session.name = uData.name || state.session.name;
-      state.session.bio = uData.bio || '';
-      state.session.avatar = uData.avatar || state.session.avatar || '';
-      state.session.totpEnabled = Boolean(uData.totpEnabled);
-      state.session.totpSecret = uData.totpSecret || null;
-      state.session.googleLinked = Boolean(uData.googleLinked);
-      saveJSON(STORE.SESSION, state.session);
-      refreshTotpUI();
+    if (bannedSnap.val() === true) {
+      return executeSelfDestruct('تم إيقاف هذا الحساب من الإدارة.');
     }
 
     await set(ref(db, `users/${username}/devices/${dev.deviceId}`), {
@@ -1060,7 +1116,6 @@ function startRealtimeListeners() {
 
   registerPresenceHeartbeat();
 
-  // 1. مراقبة أوامر القتل والحظر
   const u1 = onValue(ref(db, `users/${username}/devices/${deviceId}/killCommand`), (s) => {
     if (s.val() === true) executeSelfDestruct('تم تصفير هذا الجهاز عن بُعد.');
   });
@@ -1068,7 +1123,7 @@ function startRealtimeListeners() {
     if (s.val() === true) executeSelfDestruct('تم إيقاف هذا الحساب من الإدارة.');
   });
 
-  // 2. الممر المشفر العابر
+  // الممر المشفر العابر (مع فك الضغط والتشفير التلقائي)
   const u3 = onChildAdded(ref(db, `mailbox/${username}/${deviceId}`), async (snap) => {
     const envelope = snap.val();
     await remove(snap.ref);
@@ -1083,7 +1138,7 @@ function startRealtimeListeners() {
     }
   });
 
-  // 3. إشارات المكالمات الصوتية والمرئية
+  // إشارات المكالمات المجمّعة (ICE Batching)
   const u4 = onChildAdded(ref(db, `signals/${username}/${deviceId}`), async (snap) => {
     const sig = snap.val();
     await remove(snap.ref);
@@ -1092,7 +1147,6 @@ function startRealtimeListeners() {
     handleIncomingCallSignal(sig);
   });
 
-  // 4. تنبيهات الاختراق
   const u5 = onChildAdded(ref(db, `alerts/${username}`), async (snap) => {
     const alert = snap.val();
     await remove(snap.ref);
@@ -1107,7 +1161,6 @@ function startRealtimeListeners() {
     }
   });
 
-  // 5. إشعارات الإدارة الخاصة
   const u6 = onChildAdded(ref(db, `userNotices/${username}`), async (snap) => {
     const notice = snap.val();
     await remove(snap.ref);
@@ -1121,26 +1174,28 @@ function startRealtimeListeners() {
 }
 
 /* ---------------------------------------------------------
-   9. محرك المكالمات الصوتية والمرئية المستمرة في الخلفية
+   10. محرك المكالمات الخاطفة (كاش الأجهزة النشطة + ICE Batching)
    --------------------------------------------------------- */
+async function getCallTargetDevicesFast(targetUsername, forceRefresh = false) {
+  const cached = state.callTargetCache[targetUsername];
+  if (!forceRefresh && cached && cached.deviceIds.length > 0 && (Date.now() - cached.fetchedAt < 90000)) {
+    return cached.deviceIds;
+  }
+
+  const keys = await getTargetDeviceKeysFast(targetUsername, forceRefresh);
+  const deviceIds = keys.map((k) => k.deviceId);
+  if (deviceIds.length > 0) {
+    state.callTargetCache[targetUsername] = { deviceIds, fetchedAt: Date.now() };
+  }
+  return deviceIds;
+}
+
 async function sendCallSignalToUser(targetUsername, sig) {
   await ensureFirebaseAuth();
-  const [userDevSnap, presSnap] = await Promise.all([
-    get(ref(db, `users/${targetUsername}/devices`)),
-    get(ref(db, `presence/${targetUsername}`))
-  ]);
+  const isInitial = sig.type === 'call_offer' || sig.type === 'call_mesh_offer';
+  const deviceIds = await getCallTargetDevicesFast(targetUsername, isInitial);
 
-  const deviceIds = new Set();
-  const userDevs = userDevSnap.val() || {};
-  for (const [dId, info] of Object.entries(userDevs)) {
-    if (info && !info.killCommand) deviceIds.add(dId);
-  }
-  const presDevs = presSnap.val() || {};
-  for (const dId of Object.keys(presDevs)) {
-    if (dId !== 'typing') deviceIds.add(dId);
-  }
-
-  if (deviceIds.size === 0) {
+  if (deviceIds.length === 0) {
     throw new Error('لم يتم العثور على أجهزة نشطة لهذا المستخدم.');
   }
 
@@ -1153,7 +1208,7 @@ async function sendCallSignalToUser(targetUsername, sig) {
   };
 
   await Promise.all(
-    Array.from(deviceIds).map((devId) =>
+    deviceIds.map((devId) =>
       push(ref(db, `signals/${targetUsername}/${devId}`), payload)
     )
   );
@@ -1286,11 +1341,10 @@ async function inviteThirdParticipantToCall(rawUsername) {
   if (!state.callEngine.canAddParticipant()) return toast('الحد الأقصى للمكالمة 3 أشخاص فقط.', 'warning');
 
   try {
-    const uSnap = await get(ref(db, `users/${thirdId}`));
-    if (!uSnap.exists() || uSnap.val().burned) return toast('اسم المستخدم غير موجود.', 'error');
-    const u = uSnap.val();
+    const uSnap = await get(ref(db, `users/${thirdId}/name`));
+    if (!uSnap.exists()) return toast('اسم المستخدم غير موجود.', 'error');
     const localChat = state.chats.surface[thirdId] || state.chats.vault[thirdId];
-    const meta = { name: localChat?.alias || localChat?.name || u.name || thirdId, avatar: u.avatar || '' };
+    const meta = { name: localChat?.alias || localChat?.name || uSnap.val() || thirdId, avatar: localChat?.avatar || '' };
 
     await state.callEngine.addParticipant(thirdId, meta);
     closeModal('add-call-peer-modal');
@@ -1336,8 +1390,9 @@ function handleIncomingCallSignal(sig) {
     return;
   }
 
-  if (sig.type === 'call_ice' && state.incomingCallOffer && !state.callEngine.isActive()) {
-    if (sig.callId === state.incomingCallOffer.callId && sig.candidate) {
+  // تخزين حزم ICE المجمّعة أو الفردية قبل أن يضغط المستخدم على "رد"
+  if ((sig.type === 'call_ice' || sig.type === 'call_ice_batch') && state.incomingCallOffer && !state.callEngine.isActive()) {
+    if (sig.callId === state.incomingCallOffer.callId) {
       state.incomingCallOffer.iceQueue.push(sig);
     }
     return;
@@ -1447,14 +1502,37 @@ function renderCallsList() {
 }
 
 /* ---------------------------------------------------------
-   10. إرسال واستقبال الحزم المشفرة (مع الصندوق الفوري والمجموعات)
+   11. الإرسال الفوري المضغوط (Zero-Fetch Send + deflate-raw)
    --------------------------------------------------------- */
-async function dispatchPacketWithOutbox(targetUsername, packet) {
-  if (!state.fbReady || !state.fbConnected) {
-    state.outbox.push({ target: targetUsername, packet });
-    saveJSON(STORE.OUTBOX, state.outbox);
-    return 'queued';
+async function sendEncryptedToUser(targetUsername, packet) {
+  await ensureFirebaseAuth();
+  const deviceEntries = await getTargetDeviceKeysFast(targetUsername, false);
+  if (!deviceEntries || deviceEntries.length === 0) {
+    throw new Error(`المستخدم @${targetUsername} غير متاح حالياً.`);
   }
+
+  const sealedPacket = { ...packet, fromUsername: state.session.username };
+  const envelopeFrom = state.prefs.sealedSender ? 'sealed' : state.session.username;
+  const plain = JSON.stringify(sealedPacket);
+
+  // ضغط وتشفير الحزمة مرة واحدة لجميع أجهزة المستلم بالتوازي
+  const encryptedList = await CryptoKit.encryptPayloadMulti(deviceEntries, plain);
+  if (encryptedList.length === 0) throw new Error('تعذر تشفير الرسالة.');
+
+  const now = Date.now();
+  await Promise.all(
+    encryptedList.map(({ deviceId, enc }) =>
+      push(ref(db, `mailbox/${targetUsername}/${deviceId}`), {
+        fromBarqId: envelopeFrom,
+        enc,
+        ts: now
+      })
+    )
+  );
+}
+
+// إرسال مباشر بلا توقف عند تذبذب مؤشر الشبكة (مع حفظ احتياطي في الصادر فقط عند فشل حقيقي)
+async function dispatchPacketWithOutbox(targetUsername, packet) {
   try {
     await sendEncryptedToUser(targetUsername, packet);
     return 'sent';
@@ -1465,46 +1543,12 @@ async function dispatchPacketWithOutbox(targetUsername, packet) {
   }
 }
 
-async function sendEncryptedToUser(targetUsername, packet) {
-  await ensureFirebaseAuth();
-  const userSnap = await get(ref(db, `users/${targetUsername}`));
-  const user = userSnap.val();
-  if (!user || user.burned || user.banned) throw new Error(`المستخدم @${targetUsername} غير متاح.`);
-
-  const sealedPacket = { ...packet, fromUsername: state.session.username };
-  const envelopeFrom = state.prefs.sealedSender ? 'sealed' : state.session.username;
-  const plain = JSON.stringify(sealedPacket);
-  const devices = user.devices || {};
-  let sentCount = 0;
-
-  for (const [devId, devInfo] of Object.entries(devices)) {
-    if (!devInfo || devInfo.killCommand || !devInfo.publicKey) continue;
-    const enc = await CryptoKit.encryptPayload(devInfo.publicKey, plain);
-    await push(ref(db, `mailbox/${targetUsername}/${devId}`), {
-      fromBarqId: envelopeFrom,
-      enc,
-      ts: Date.now()
-    });
-    sentCount++;
-  }
-
-  if (sentCount === 0 && user.publicKey) {
-    const enc = await CryptoKit.encryptPayload(user.publicKey, plain);
-    await push(ref(db, `mailbox/${targetUsername}/default`), {
-      fromBarqId: envelopeFrom,
-      enc,
-      ts: Date.now()
-    });
-  }
-}
-
 async function handleIncomingPacket(fromUsername, packet) {
   if (state.blockedIds.includes(fromUsername)) return;
 
   const mode = packet.vault ? 'vault' : 'surface';
   const chatKey = packet.groupId || packet.squadId || fromUsername;
 
-  // 1. إيصالات القراءة والاستلام (✓✓)
   if (packet.type === 'receipt') {
     const chat = state.chats[mode][chatKey];
     if (!chat) return;
@@ -1525,7 +1569,6 @@ async function handleIncomingPacket(fromUsername, packet) {
     return;
   }
 
-  // 2. التفاعل على رسالة
   if (packet.type === 'react') {
     const chat = state.chats[mode][chatKey];
     if (!chat) return;
@@ -1540,7 +1583,6 @@ async function handleIncomingPacket(fromUsername, packet) {
     return;
   }
 
-  // 3. تعديل أو حذف رسالة لدى الجميع
   if (packet.type === 'edit_msg') {
     const chat = state.chats[mode][chatKey];
     if (!chat) return;
@@ -1570,13 +1612,11 @@ async function handleIncomingPacket(fromUsername, packet) {
     return;
   }
 
-  // 4. الأوامر الفورية (تدمير، مجموعات، صلاحيات مشرفين، فرق، تثبيت)
   if (packet.type === 'command') {
     handleIncomingCommand(fromUsername, packet.command, packet.payload || {});
     return;
   }
 
-  // 5. رسالة جديدة
   const isKnown = Boolean(state.chats[mode][chatKey]);
   const isMulti = Boolean(packet.groupId || packet.squadId);
   const chat = ensureChatEntry(mode, chatKey, {
@@ -1619,7 +1659,6 @@ async function handleIncomingPacket(fromUsername, packet) {
   }
 
   if (isOpen) {
-    // صوت فقاعة حي وواضح أثناء المحادثة المباشرة (بروح واتساب)
     if (!chat.muted) SoundKit.playInChatBubble();
     const scroller = $('messages-container');
     const nearBottom = (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) < 120;
@@ -1699,7 +1738,6 @@ function handleIncomingCommand(fromUsername, command, payload) {
     if (payload.admins) chat.admins = payload.admins;
     if (payload.adminsOnly !== undefined) chat.adminsOnly = Boolean(payload.adminsOnly);
 
-    // إذا تم إخراج المستخدم الحالي من المجموعة
     if (payload.members && !payload.members.includes(state.session.username)) {
       delete state.chats.surface[payload.groupId];
       removeContactFromCloud(payload.groupId);
@@ -1751,6 +1789,8 @@ function handleIncomingCommand(fromUsername, command, payload) {
     }
   } else if (command === 'username_changed' && payload.newUsername) {
     const newId = normalizeUsername(payload.newUsername);
+    delete state.keyCache[fromUsername];
+    saveJSON(STORE.KEY_CACHE, state.keyCache);
     for (const mode of ['surface', 'vault']) {
       if (state.chats[mode][fromUsername]) {
         const old = state.chats[mode][fromUsername];
@@ -1776,7 +1816,7 @@ function handleIncomingCommand(fromUsername, command, payload) {
 }
 
 /* ---------------------------------------------------------
-   11. التنقل، الخزنة العميقة، الدردشات، وتبويب «جهات اتصالي»
+   12. التنقل، الخزنة العميقة، الدردشات، وتبويب «جهات اتصالي»
    --------------------------------------------------------- */
 function switchMainView(viewName) {
   state.activeTab = viewName;
@@ -1921,7 +1961,6 @@ function updateNavBadges() {
   mBadge.classList.toggle('hidden', state.missedCallsCount === 0);
 }
 
-// رسم تبويب «الدردشات»
 function renderContactsList() {
   purgeExpiredDisappearingMessages();
   const list = $('contacts-list');
@@ -2079,7 +2118,6 @@ function renderContactsList() {
   refreshIcons();
 }
 
-// رسم تبويب «جهات اتصالي» المستقل (صور دائرية قياسية + أزرار محادثة وصوت وفيديو)
 function renderSavedContactsList() {
   const list = $('saved-contacts-list');
   if (!list) return;
@@ -2208,7 +2246,7 @@ function renderSquadsList() {
 }
 
 /* ---------------------------------------------------------
-   12. شاشة المحادثة الكاملة + ميزات المجموعات المتقدمة
+   13. شاشة المحادثة الكاملة + ميزات المجموعات المتقدمة
    --------------------------------------------------------- */
 function updateDisappearingBanner(chat) {
   const bar = $('disappearing-banner');
@@ -2277,6 +2315,7 @@ function watchPeerTyping(peerUsername) {
   if (!state.fbReady || !peerUsername) return;
 
   subscribeToSinglePeerPresence(peerUsername);
+  getTargetDeviceKeysFast(peerUsername).catch(() => {});
 
   const uTyp = onValue(ref(db, `presence/${peerUsername}/typing/${state.session.username}`), (snap) => {
     const t = snap.val();
@@ -2398,7 +2437,6 @@ function closeFullscreenChat() {
   if (state.activeTab === 'squads') renderSquadsList();
 }
 
-// بث تحديثات المجموعة (إضافة/إزالة عضو، ترقية مشرف، حصر الإرسال) لجميع الأعضاء
 async function broadcastGroupUpdate(chat, systemNote) {
   if (!chat || !chat.isGroup) return;
   if (systemNote) {
@@ -2539,7 +2577,6 @@ async function openPeerProfileModal() {
   $('btn-peer-report').classList.toggle('hidden', isMulti);
   $('btn-peer-leave-group').classList.toggle('hidden', !chat.isGroup);
 
-  // الوسائط المشتركة في المحادثة
   const sharedImgs = (chat.messages || []).filter((m) => m.kind === 'image' && m.mediaData && !m.viewOnce && !m.deleted);
   const mediaBox = $('peer-shared-media-box');
   if (sharedImgs.length > 0) {
@@ -2562,7 +2599,6 @@ async function openPeerProfileModal() {
     mediaBox.classList.add('hidden');
   }
 
-  // أعضاء وصلاحيات المجموعة
   const groupAdminBox = $('peer-group-admin-box');
   if (isMulti) {
     groupAdminBox.classList.remove('hidden');
@@ -2586,15 +2622,18 @@ async function openPeerProfileModal() {
     const safetyGrid = $('peer-safety-number');
     safetyGrid.innerHTML = '<span style="grid-column:1/-1;font-size:0.75rem;">جاري الحساب...</span>';
     try {
-      const uSnap = await get(ref(db, `users/${chat.id}`));
-      const u = uSnap.val() || {};
-      if (u.bio) {
-        chat.bio = u.bio;
-        bioEl.textContent = u.bio;
+      const [keys, bioSnap] = await Promise.all([
+        getTargetDeviceKeysFast(chat.id),
+        get(ref(db, `users/${chat.id}/bio`))
+      ]);
+      if (bioSnap.exists() && bioSnap.val()) {
+        chat.bio = bioSnap.val();
+        bioEl.textContent = chat.bio;
         bioEl.classList.remove('hidden');
       }
+      const peerPk = keys[0]?.publicKey || '';
       const blocks = await CryptoKit.generateSafetyNumber(
-        state.session.username, state.device.publicKey, chat.id, u.publicKey || ''
+        state.session.username, state.device.publicKey, chat.id, peerPk
       );
       safetyGrid.innerHTML = '';
       blocks.forEach((b) => {
@@ -2607,7 +2646,7 @@ async function openPeerProfileModal() {
 }
 
 /* ---------------------------------------------------------
-   13. إرسال الرسائل، التعديل، والوسائط (مع الصندوق الفوري)
+   14. إرسال الرسائل، التعديل، والوسائط المضغوطة (WebP + Opus 16k)
    --------------------------------------------------------- */
 function acceptStrangerAutomatically(chat) {
   if (chat && chat.pendingApproval) {
@@ -2690,7 +2729,7 @@ async function sendOrSaveMessage() {
   state.replyTo = null;
   $('reply-bar').classList.add('hidden');
 
-  const localMsg = { ...packet, direction: 'outgoing', status: state.fbConnected ? 'sent' : 'queued' };
+  const localMsg = { ...packet, direction: 'outgoing', status: 'queued' };
   chat.messages.push(localMsg);
   chat.lastTs = packet.ts;
   persistChats();
@@ -2699,13 +2738,13 @@ async function sendOrSaveMessage() {
   const targets = (chat.isGroup || chat.isSquad)
     ? chat.members.filter((m) => m !== state.session.username)
     : [chat.id];
-  for (const tId of targets) {
-    const res = await dispatchPacketWithOutbox(tId, packet);
-    if (res === 'sent' && localMsg.status !== 'sent') {
-      localMsg.status = 'sent';
-      persistChats();
-      renderMessages(false);
-    }
+
+  const results = await Promise.all(targets.map((tId) => dispatchPacketWithOutbox(tId, packet)));
+  if (results.some((r) => r === 'sent')) {
+    localMsg.status = 'sent';
+    persistChats();
+    if (state.activeChatKey === chat.id) renderMessages(false);
+    renderContactsList();
   }
 }
 
@@ -2715,7 +2754,7 @@ async function handleSendAttachment(file, { isVoice = false, viewOnce = false, d
   if (!chat) return;
 
   acceptStrangerAutomatically(chat);
-  showUploadStatus(true, isVoice ? 'جاري تشفير وإرسال الرسالة الصوتية...' : 'جاري ضغط وتشفير المرفق وإرساله...');
+  showUploadStatus(true, isVoice ? 'جاري ضغط وتشفير الصوت...' : 'جاري ضغط الصورة/الملف وتشفيره...');
 
   try {
     let mediaData = '';
@@ -2766,7 +2805,8 @@ async function handleSendAttachment(file, { isVoice = false, viewOnce = false, d
     $('reply-bar').classList.add('hidden');
     SoundKit.playSend();
 
-    chat.messages.push({ ...packet, direction: 'outgoing', status: 'sent', opened: false });
+    const localMsg = { ...packet, direction: 'outgoing', status: 'queued', opened: false };
+    chat.messages.push(localMsg);
     chat.lastTs = packet.ts;
     persistChats();
     renderMessages(true);
@@ -2774,7 +2814,12 @@ async function handleSendAttachment(file, { isVoice = false, viewOnce = false, d
     const targets = (chat.isGroup || chat.isSquad)
       ? chat.members.filter((m) => m !== state.session.username)
       : [chat.id];
-    for (const tId of targets) await dispatchPacketWithOutbox(tId, packet);
+    const results = await Promise.all(targets.map((tId) => dispatchPacketWithOutbox(tId, packet)));
+    if (results.some((r) => r === 'sent')) {
+      localMsg.status = 'sent';
+      persistChats();
+      if (state.activeChatKey === chat.id) renderMessages(false);
+    }
   } catch (err) {
     toast(err.message || 'تعذر إرسال المرفق.', 'error', 5000);
   } finally {
@@ -2783,7 +2828,7 @@ async function handleSendAttachment(file, { isVoice = false, viewOnce = false, d
 }
 
 /* ---------------------------------------------------------
-   14. رسم الرسائل، الرد الفردي في المجموعات، التفاعلات، والوسائط
+   15. رسم الرسائل، الرد الفردي، التفاعلات، والوسائط
    --------------------------------------------------------- */
 function openMessageActionSheet(msg) {
   if (msg.deleted) return;
@@ -3064,7 +3109,7 @@ function renderMediaContent(bubble, msg, isStrangerPending) {
       e.stopPropagation();
       $('lightbox-img').src = msg.mediaData;
       $('btn-lightbox-download').href = msg.mediaData;
-      $('btn-lightbox-download').download = msg.fileName || 'barqchat-image.jpg';
+      $('btn-lightbox-download').download = msg.fileName || 'barqchat-image.webp';
       $('lightbox-modal').classList.remove('hidden');
       refreshIcons();
     };
@@ -3104,7 +3149,7 @@ function renderMediaContent(bubble, msg, isStrangerPending) {
 }
 
 /* ---------------------------------------------------------
-   15. ماسح QR، مشاركة رابط حسابك، المصادقة، والأجهزة
+   16. ماسح QR، مشاركة رابط حسابك، المصادقة، والأجهزة
    --------------------------------------------------------- */
 function shareMyAccountLink() {
   if (!state.session) return;
@@ -3185,8 +3230,11 @@ async function renderSettingsDevices() {
             confirmText: 'إعدام الآن'
           });
           if (!ok) return;
-          await update(ref(db, `users/${state.session.username}/devices/${devId}`), { killCommand: true });
-          await remove(ref(db, `presence/${state.session.username}/${devId}`));
+          await Promise.all([
+            update(ref(db, `users/${state.session.username}/devices/${devId}`), { killCommand: true }),
+            remove(ref(db, `publicKeys/${state.session.username}/${devId}`)),
+            remove(ref(db, `presence/${state.session.username}/${devId}`))
+          ]);
           toast('تم إعدام الجهاز عن بُعد.', 'success');
           renderSettingsDevices();
         };
@@ -3207,28 +3255,33 @@ async function startChatWithUsername(rawInput, customAlias = '') {
   try {
     await ensureFirebaseAuth();
     let lookupId = peerId;
-    let snap = await get(ref(db, `users/${lookupId}`));
-    if (!snap.exists() && /^\d{6}$/.test(lookupId)) {
-      const legacySnap = await get(ref(db, `users/BRQ-${lookupId}`));
-      if (legacySnap.exists()) { lookupId = `BRQ-${lookupId}`; snap = legacySnap; }
+    let nameSnap = await get(ref(db, `users/${lookupId}/name`));
+    if (!nameSnap.exists() && /^\d{6}$/.test(lookupId)) {
+      const legacySnap = await get(ref(db, `users/BRQ-${lookupId}/name`));
+      if (legacySnap.exists()) { lookupId = `BRQ-${lookupId}`; nameSnap = legacySnap; }
     }
 
-    if (!snap.exists() || snap.val().burned) {
+    if (!nameSnap.exists()) {
       return toast(`لم يتم العثور على المستخدم @${peerId}`, 'error');
     }
 
-    const user = snap.val();
+    const [avatarSnap, bioSnap] = await Promise.all([
+      get(ref(db, `users/${lookupId}/avatar`)),
+      get(ref(db, `users/${lookupId}/bio`))
+    ]);
+
     const chat = ensureChatEntry(state.appMode, lookupId, {
-      name: customAlias || user.name || lookupId,
+      name: customAlias || nameSnap.val() || lookupId,
       alias: customAlias || '',
-      avatar: user.avatar || '',
-      bio: user.bio || '',
+      avatar: avatarSnap.val() || '',
+      bio: bioSnap.val() || '',
       pendingApproval: false
     });
     persistChats();
     if (state.appMode === 'surface') {
       syncContactToCloud(chat);
       subscribeToSinglePeerPresence(lookupId);
+      getTargetDeviceKeysFast(lookupId).catch(() => {});
     }
     closeModal('new-chat-modal');
     openFullscreenChat(lookupId);
@@ -3259,14 +3312,13 @@ function populateGroupContactsPicker() {
 }
 
 /* ---------------------------------------------------------
-   16. ربط كافة الأحداث ونوافذ التأكيد الشاملة
+   17. ربط كافة الأحداث ونوافذ التأكيد الشاملة
    --------------------------------------------------------- */
 function bindAllEvents() {
   document.querySelectorAll('.modal-close').forEach((btn) => {
     btn.onclick = () => closeModal(btn.dataset.close);
   });
 
-  // تسجيل الدخول الذكي وإنشاء الحساب
   $('tab-login').onclick = () => switchAuthTab('login');
   $('tab-register').onclick = () => switchAuthTab('register');
   $('auth-form').onsubmit = handleAuthSubmit;
@@ -3299,7 +3351,6 @@ function bindAllEvents() {
     refreshIcons();
   };
 
-  // التنقل السفلي العائم
   document.querySelectorAll('.nav-pill-btn').forEach((btn) => {
     btn.onclick = () => {
       SoundKit.haptic(12);
@@ -3307,7 +3358,6 @@ function bindAllEvents() {
     };
   });
 
-  // الشريط العلوي النظيف (الضغط المطول يفتح الخزنة، والضغط العادي يغلقها)
   let holdTimer = null;
   let heldLong = false;
   const wordmarkBtn = $('brand-logo-trigger');
@@ -3328,7 +3378,6 @@ function bindAllEvents() {
   wordmarkBtn.addEventListener('touchend', endHold);
   wordmarkBtn.addEventListener('mouseleave', () => clearTimeout(holdTimer));
 
-  // البحث الذكي والفلاتر
   $('smart-search-input').addEventListener('input', async (e) => {
     const val = e.target.value.trim();
     state.searchQuery = val;
@@ -3362,7 +3411,6 @@ function bindAllEvents() {
     };
   });
 
-  // تبويب «جهات اتصالي»
   $('contacts-filter-input').addEventListener('input', (e) => {
     state.contactsFilter = e.target.value;
     renderSavedContactsList();
@@ -3389,35 +3437,37 @@ function bindAllEvents() {
 
     try {
       await ensureFirebaseAuth();
-      const snap = await get(ref(db, `users/${uname}`));
-      if (!snap.exists() || snap.val().burned) return toast(`المستخدم @${uname} غير موجود.`, 'error');
-      const u = snap.val();
+      const nameSnap = await get(ref(db, `users/${uname}/name`));
+      if (!nameSnap.exists()) return toast(`المستخدم @${uname} غير موجود.`, 'error');
+      const [avatarSnap, bioSnap] = await Promise.all([
+        get(ref(db, `users/${uname}/avatar`)),
+        get(ref(db, `users/${uname}/bio`))
+      ]);
       const entry = ensureChatEntry('surface', uname, {
-        name: alias || u.name || uname,
+        name: alias || nameSnap.val() || uname,
         alias,
-        avatar: u.avatar || '',
-        bio: u.bio || '',
+        avatar: avatarSnap.val() || '',
+        bio: bioSnap.val() || '',
         pendingApproval: false
       });
       persistChats('surface');
       await syncContactToCloud(entry);
       subscribeToSinglePeerPresence(uname);
+      getTargetDeviceKeysFast(uname).catch(() => {});
       closeModal('add-contact-modal');
       renderSavedContactsList();
       renderContactsList();
-      toast(`تم حفظ ${alias || u.name || uname} في جهات اتصالك!`, 'success');
+      toast(`تم حفظ ${alias || nameSnap.val() || uname} في جهات اتصالك!`, 'success');
     } catch (_) {
       toast('تعذر حفظ جهة الاتصال، تحقق من الإنترنت.', 'error');
     }
   };
 
-  // ماسح QR
   $('btn-scan-qr-search').onclick = openQRScannerModal;
   $('btn-scan-qr-settings').onclick = openQRScannerModal;
   $('btn-scan-qr-from-new').onclick = () => { closeModal('new-chat-modal'); openQRScannerModal(); };
   $('btn-close-qr-scanner').onclick = closeQRScannerModal;
 
-  // نافذة محادثة فردية أو مجموعة جديدة
   $('btn-new-chat-top').onclick = () => {
     $('peer-id-input').value = '';
     $('group-name-input').value = '';
@@ -3500,7 +3550,6 @@ function bindAllEvents() {
     toast(`تم إنشاء المجموعة "${name}" بنجاح!`, 'success');
   };
 
-  // مكالمة جديدة
   $('btn-new-call').onclick = async () => {
     const raw = await promptInputModal({
       title: 'مكالمة صوتية جديدة',
@@ -3512,7 +3561,6 @@ function bindAllEvents() {
     else if (raw) toast('اسم المستخدم غير صحيح.', 'warning');
   };
 
-  // فرقة آمنة جديدة داخل الخزنة
   $('btn-new-squad').onclick = () => {
     $('squad-name-input').value = '';
     $('squad-members-input').value = '';
@@ -3550,7 +3598,6 @@ function bindAllEvents() {
     openFullscreenChat(squadId);
   };
 
-  // أزرار شاشة المحادثة
   $('btn-chat-back').onclick = closeFullscreenChat;
   $('btn-open-peer-profile').onclick = openPeerProfileModal;
   $('btn-chat-info').onclick = openPeerProfileModal;
@@ -3593,7 +3640,6 @@ function bindAllEvents() {
     $('msg-input').value = '';
   };
 
-  // أزرار ملف الشخص أو المجموعة وإدارتها الكاملة
   $('btn-save-peer-alias').onclick = async () => {
     const chat = getCurrentChats()[state.activeChatKey];
     if (!chat) return;
@@ -3641,7 +3687,6 @@ function bindAllEvents() {
     $('peer-mute-label').textContent = chat.muted ? 'إلغاء الكتم' : 'كتم';
   };
 
-  // إضافة عضو جديد للمجموعة من قبل المشرف
   $('btn-group-add-member').onclick = async () => {
     const chat = getCurrentChats()[state.activeChatKey];
     if (!chat || !chat.isGroup) return;
@@ -3663,7 +3708,6 @@ function bindAllEvents() {
     toast(`تمت إضافة @${newMember} للمجموعة.`, 'success');
   };
 
-  // حصر إرسال الرسائل على المشرفين فقط
   $('toggle-group-admins-only').onchange = async (e) => {
     const chat = getCurrentChats()[state.activeChatKey];
     if (!chat || !chat.isGroup) return;
@@ -3916,7 +3960,6 @@ function bindAllEvents() {
     toast('تم فضّ الفرقة بنجاح.', 'success');
   };
 
-  // شريط المراسلين الجدد (سيجنال)
   $('btn-accept-stranger').onclick = () => {
     const chat = getCurrentChats()[state.activeChatKey];
     if (!chat) return;
@@ -3947,7 +3990,6 @@ function bindAllEvents() {
     closeFullscreenChat();
   };
 
-  // شريط إجراءات الرسالة (تفاعل، رد، رد فردي في المجموعة، تثبيت، تحويل، نسخ، تعديل، حذف)
   $('msg-action-modal').onclick = (e) => {
     if (e.target === $('msg-action-modal')) closeModal('msg-action-modal');
   };
@@ -3999,7 +4041,6 @@ function bindAllEvents() {
     $('msg-input').focus();
   };
 
-  // ميزة الرد الفردي في الخاص على رسالة أُرسلت داخل مجموعة
   $('act-msg-reply-private').onclick = () => {
     const msg = state.selectedMsg;
     const groupChat = getCurrentChats()[state.activeChatKey];
@@ -4007,7 +4048,7 @@ function bindAllEvents() {
     if (!msg || !msg.fromUsername || !groupChat) return;
 
     const senderId = msg.fromUsername;
-    const dmChat = ensureChatEntry(state.appMode, senderId, {
+    ensureChatEntry(state.appMode, senderId, {
       name: msg.senderName || senderId,
       avatar: msg.senderAvatar || '',
       pendingApproval: false
@@ -4182,7 +4223,6 @@ function bindAllEvents() {
     });
   };
 
-  // أزرار المكالمات الصوتية والمرئية والثلاثية
   $('btn-call-accept').onclick = async () => {
     const offer = state.incomingCallOffer;
     if (!offer) return;
@@ -4264,13 +4304,11 @@ function bindAllEvents() {
   };
   $('btn-invite-third-now').onclick = () => inviteThirdParticipantToCall($('call-third-input').value);
 
-  // عارض الصور بملء الشاشة
   $('btn-close-lightbox').onclick = () => {
     $('lightbox-modal').classList.add('hidden');
     $('lightbox-img').src = '';
   };
 
-  // إرسال النص ومؤشر الكتابة
   $('btn-send-msg').onclick = sendOrSaveMessage;
   $('msg-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendOrSaveMessage(); }
@@ -4283,7 +4321,6 @@ function bindAllEvents() {
     }
   });
 
-  // إرفاق الملفات، الكاميرا المباشرة، والصور لمرة واحدة
   $('btn-once-mode').onclick = () => {
     state.viewOnceArmed = !state.viewOnceArmed;
     $('btn-once-mode').classList.toggle('active-once', state.viewOnceArmed);
@@ -4304,7 +4341,6 @@ function bindAllEvents() {
   $('file-input').onchange = onSelectMediaFile;
   $('camera-capture-input').onchange = onSelectMediaFile;
 
-  // التسجيل الصوتي مع المعاينة قبل الإرسال
   const resetVoiceComposerUI = () => {
     if (state.pendingVoiceAudio) { state.pendingVoiceAudio.pause(); state.pendingVoiceAudio = null; }
     state.pendingVoiceBlob = null;
@@ -4379,7 +4415,6 @@ function bindAllEvents() {
     }
   };
 
-  // إعدادات الملف الشخصي، النبذة، QR، وتغيير اسم المستخدم
   $('btn-change-avatar').onclick = () => $('avatar-file-input').click();
   $('avatar-file-input').onchange = async (e) => {
     const file = e.target.files[0];
@@ -4392,7 +4427,7 @@ function bindAllEvents() {
       await ensureFirebaseAuth();
       await update(ref(db, `users/${state.session.username}`), { avatar: comp.dataUrl });
       updateAvatarUI($('settings-avatar-img'), $('settings-avatar-fallback'), comp.dataUrl, state.session.name);
-      toast('تم تحديث صورتك الشخصية بنجاح.', 'success');
+      toast('تم تحديث صورتك الشخصية المضغوطة بنجاح.', 'success');
     } catch (err) {
       toast(err.message || 'تعذر تحديث الصورة.', 'error');
     }
@@ -4428,7 +4463,6 @@ function bindAllEvents() {
     }
   };
 
-  // تغيير اسم المستخدم (يدوياً أو تلقائياً)
   $('btn-change-username').onclick = () => {
     $('new-username-input').value = '';
     $('new-username-hint').classList.add('hidden');
@@ -4475,9 +4509,13 @@ function bindAllEvents() {
       const oldUser = oldSnap.val();
       if (!oldUser) throw new Error('تعذر قراءة بيانات الحساب الحالي.');
 
-      await set(ref(db, `users/${newUsername}`), { ...oldUser, burned: false, createdAt: Date.now() });
-      await update(ref(db, `users/${oldUsername}`), { burned: true, devices: null });
-      await remove(ref(db, `presence/${oldUsername}`));
+      await Promise.all([
+        set(ref(db, `users/${newUsername}`), { ...oldUser, burned: false, createdAt: Date.now() }),
+        set(ref(db, `publicKeys/${newUsername}/${state.device.deviceId}`), { pk: state.device.publicKey, ts: Date.now() }),
+        update(ref(db, `users/${oldUsername}`), { burned: true, devices: null }),
+        remove(ref(db, `publicKeys/${oldUsername}`)),
+        remove(ref(db, `presence/${oldUsername}`))
+      ]);
 
       if (state.session.googleUidHash) {
         await set(ref(db, `recoveryIndex/${state.session.googleUidHash}`), { username: newUsername });
@@ -4511,7 +4549,6 @@ function bindAllEvents() {
 
   $('btn-sync-contacts-now').onclick = () => pullTrustedContactsFromCloud(true);
 
-  // التمويه وأمان الشاشة
   const toggleCamo = (show) => {
     $('camouflage-overlay').classList.toggle('hidden', !show);
     document.title = show ? 'الحاسبة اليومية' : 'BarqChat';
@@ -4535,7 +4572,6 @@ function bindAllEvents() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && (state.appMode === 'vault' || state.prefs.screenSecurity)) {
-      // لا نحجب الشاشة أثناء مكالمة فيديو نشطة
       if (state.session && !(state.callEngine && state.callEngine.videoEnabled)) {
         $('privacy-curtain').classList.remove('hidden');
       }
@@ -4557,7 +4593,6 @@ function bindAllEvents() {
     $('privacy-curtain').classList.add('hidden');
   };
 
-  // حفظ الرموز الثلاثية
   $('btn-save-pins').onclick = async () => {
     const sPin = normalizeArabicDigits($('input-surface-pin').value).trim();
     const vPin = normalizeArabicDigits($('input-vault-pin').value).trim();
@@ -4583,7 +4618,6 @@ function bindAllEvents() {
     toast('تم حفظ إعدادات الأقفال بنجاح.', 'success');
   };
 
-  // مفاتيح الخصوصية، الأصوات، حالة الظهور، والإشعارات
   $('toggle-push-notifications').onchange = async (e) => {
     if (!e.target.checked) {
       state.prefs.pushEnabled = false;
@@ -4631,7 +4665,6 @@ function bindAllEvents() {
   $('toggle-incognito-kb').onchange = (e) => { state.prefs.incognitoKeyboard = e.target.checked; saveJSON(STORE.PREFS, state.prefs); applyPrivacyPrefsToUI(); };
   $('toggle-intrusion-alerts').onchange = (e) => { state.prefs.intrusionAlerts = e.target.checked; saveJSON(STORE.PREFS, state.prefs); };
 
-  // تطبيق المصادقة المؤكد (TOTP)
   $('btn-setup-totp').onclick = () => {
     const secret = CryptoKit.generateTOTPSecret();
     state.pendingTotpSecret = secret;
@@ -4687,7 +4720,6 @@ function bindAllEvents() {
     toast('تم إلغاء ربط تطبيق المصادقة.', 'info');
   };
 
-  // ربط حساب Google
   $('btn-link-google').onclick = async () => {
     try {
       const res = await signInWithPopup(auth, googleProvider);
@@ -4706,7 +4738,6 @@ function bindAllEvents() {
     }
   };
 
-  // المظهر، التثبيت، والخروج
   $('btn-theme-toggle').onclick = () => {
     const curr = document.documentElement.getAttribute('data-theme') || 'light';
     applyTheme(curr === 'light' ? 'dark' : 'light');
@@ -4761,7 +4792,7 @@ function bindAllEvents() {
 }
 
 /* ---------------------------------------------------------
-   17. نقطة الانطلاق الخاطفة (Boot Screen -> App Shell فوراً)
+   18. نقطة الانطلاق الخاطفة (Boot Screen -> App Shell فوراً)
    --------------------------------------------------------- */
 async function bootstrap() {
   applyTheme(localStorage.getItem(STORE.THEME) || 'light');
@@ -4802,7 +4833,6 @@ async function bootstrap() {
     const unlocked = await openAppShellInstant();
     if (unlocked) connectRealtimeInBackground();
   } else {
-    // لا توجد جلسة سابقة: إخفاء شاشة الإقلاع وإظهار شاشة الدخول الذكية مع تذكر آخر اسم مستخدم
     $('boot-screen').classList.add('hidden');
     $('auth-screen').classList.remove('hidden');
     const lastUser = localStorage.getItem(STORE.LAST_USER);
