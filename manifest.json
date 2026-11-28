@@ -1,0 +1,21 @@
+{
+  "name": "BarqChat — مراسلة فورية مشفرة",
+  "short_name": "BarqChat",
+  "description": "منصة تواصل فوري ومشفر من جهاز إلى جهاز دون تخزين سحابي للرسائل أو الملفات.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b1120",
+  "theme_color": "#0f172a",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
