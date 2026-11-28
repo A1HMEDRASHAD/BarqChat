@@ -1,4 +1,4 @@
-const CACHE_NAME = 'barqchat-v4-instant';
+const CACHE_NAME = 'barqchat-v5-emerald';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -27,7 +27,6 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// استراتيجية Stale-While-Revalidate لملفات التطبيق: فتح فوري من الكاش مع تحديث صامت في الخلفية
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
@@ -57,10 +56,9 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// فتح المحادثة مباشرة عند لمس إشعار النظام الخارجي
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || './index.html';
+  const targetUrl = (event.notification.data && event.notification.data.url) || './';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
