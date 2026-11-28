@@ -1,17 +1,23 @@
 {
-  "id": "./index.html",
+  "id": "./",
   "name": "BarqChat",
   "short_name": "BarqChat",
-  "description": "مراسلة فورية ومكالمات صوتية مشفرة من طرف لطرف بلا تخزين سحابي.",
-  "start_url": "./index.html",
+  "description": "مراسلة فورية ومكالمات صوتية ومرئية مشفرة بلا تخزين سحابي.",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f4f6fb",
-  "theme_color": "#f4f6fb",
+  "background_color": "#eef4f1",
+  "theme_color": "#00a884",
   "dir": "rtl",
   "lang": "ar",
   "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
     {
       "src": "./icon.svg",
       "sizes": "192x192",
@@ -23,12 +29,6 @@
       "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "any"
-    },
-    {
-      "src": "./icon.svg",
-      "sizes": "512x512",
-      "type": "image/svg+xml",
-      "purpose": "maskable"
     }
   ]
 }
