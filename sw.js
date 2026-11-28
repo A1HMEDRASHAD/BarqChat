@@ -1,9 +1,9 @@
-const CACHE_NAME = 'barqchat-shell-v1';
+const CACHE_NAME = 'barqchat-v2-ios';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './style.css',
-  './webrtc-engine.js',
+  './crypto-media.js',
   './app.js',
   './manifest.json',
   './icon.svg'
@@ -29,8 +29,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // عدم تخزين أي طلبات متعلقة بـ Firebase أو الاتصالات الحية
-  if (url.hostname.includes('firebase') || url.hostname.includes('googleapis')) {
+  if (url.hostname.includes('firebase') || url.hostname.includes('googleapis') || url.hostname.includes('gstatic')) {
     return;
   }
   event.respondWith(
