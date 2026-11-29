@@ -1,31 +1,27 @@
 /* =========================================================
-   BarqChat v6 — Service Worker للفتح الفوري والإنترنت الضعيف
-   App Shell Cache + Persistent CDN Cache + Instant Navigation
+   BarqChat v7 — Service Worker (Monochrome P2P Instant Boot)
    ========================================================= */
 
-const APP_CACHE = 'barqchat-app-v6';
-const CDN_CACHE = 'barqchat-cdn-v6';
+const APP_CACHE = 'barqchat-mono-v7';
+const CDN_CACHE = 'barqchat-cdn-v7';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './style.css',
-  './crypto-media.js',
+  './engine.js',
   './app.js',
   './manifest.json',
   './icon.svg'
 ];
 
-// نطاقات الخطوط والمكتبات الثابتة (تُخزّن محلياً لتوفير البيانات على الإنترنت الضعيف)
 const CACHEABLE_CDN_HOSTS = [
   'fonts.googleapis.com',
   'fonts.gstatic.com',
   'unpkg.com',
-  'cdnjs.cloudflare.com',
-  'cdn.jsdelivr.net'
+  'cdnjs.cloudflare.com'
 ];
 
-// نطاقات الاتصال الحي والمصادقة والمكالمات (تمر مباشرة للشبكة دون تخزين مؤقت)
 const NETWORK_ONLY_HOSTS = [
   'firebaseio.com',
   'firebasedatabase.app',
@@ -33,8 +29,6 @@ const NETWORK_ONLY_HOSTS = [
   'identitytoolkit.googleapis.com',
   'securetoken.googleapis.com',
   'firebaseinstallations.googleapis.com',
-  'firestore.googleapis.com',
-  'firebasestorage.googleapis.com',
   'metered.ca'
 ];
 
@@ -64,40 +58,28 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
-});
-
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-
-  // 1. عدم التدخل في اتصالات Firebase الحية والمكالمات والمصادقة
   if (hostMatches(url.hostname, NETWORK_ONLY_HOSTS)) return;
 
-  // 2. التنقل الرئيسي (يدعم الروابط الذكية ?chat= و ?invite= بفتح فوري من الذاكرة)
   if (req.mode === 'navigate' && url.origin === location.origin) {
     event.respondWith(
       caches.open(APP_CACHE).then(async (cache) => {
         const cachedShell = await cache.match('./index.html');
-        const networkPromise = fetch(req)
+        const net = fetch(req)
           .then((res) => {
-            if (res && res.status === 200) {
-              cache.put('./index.html', res.clone());
-            }
+            if (res && res.status === 200) cache.put('./index.html', res.clone());
             return res;
           })
           .catch(() => null);
-
         if (cachedShell) {
-          event.waitUntil(networkPromise);
+          event.waitUntil(net);
           return cachedShell;
         }
-        return (await networkPromise) || new Response('لا يوجد اتصال بالإنترنت حالياً.', {
+        return (await net) || new Response('لا يوجد اتصال بالإنترنت حالياً.', {
           status: 503,
           headers: { 'Content-Type': 'text/plain; charset=utf-8' }
         });
@@ -106,31 +88,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. ملفات التطبيق المحلية: فتح فوري من الكاش مع تحديث صامت في الخلفية
   if (url.origin === location.origin) {
     event.respondWith(
       caches.open(APP_CACHE).then(async (cache) => {
         const cached = await cache.match(req, { ignoreSearch: true });
-        const networkPromise = fetch(req)
+        const net = fetch(req)
           .then((res) => {
-            if (res && res.status === 200) {
-              cache.put(req, res.clone());
-            }
+            if (res && res.status === 200) cache.put(req, res.clone());
             return res;
           })
           .catch(() => null);
-
         if (cached) {
-          event.waitUntil(networkPromise);
+          event.waitUntil(net);
           return cached;
         }
-        return (await networkPromise) || Response.error();
+        return (await net) || Response.error();
       })
     );
     return;
   }
 
-  // 4. الخطوط والمكتبات الخارجية: Cache-First (تُحفظ نهائياً لعدم استهلاك الإنترنت الضعيف)
   if (hostMatches(url.hostname, CACHEABLE_CDN_HOSTS)) {
     event.respondWith(
       caches.open(CDN_CACHE).then(async (cache) => {
@@ -148,28 +125,4 @@ self.addEventListener('fetch', (event) => {
       })
     );
   }
-});
-
-// فتح التطبيق والمحادثة مباشرة عند لمس إشعار النظام
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const data = event.notification.data || {};
-  const targetUrl = data.url || './index.html';
-
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      for (const client of clients) {
-        if ('focus' in client) {
-          client.focus();
-          if (data.chatId) {
-            client.postMessage({ type: 'open_chat', chatId: data.chatId });
-          }
-          return;
-        }
-      }
-      return self.clients.openWindow(
-        data.chatId ? `${targetUrl}?chat=${encodeURIComponent(data.chatId)}` : targetUrl
-      );
-    })
-  );
 });
