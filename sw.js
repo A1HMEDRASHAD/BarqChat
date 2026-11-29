@@ -1,9 +1,9 @@
 /* =========================================================
-   BarqChat v7 — Service Worker (Monochrome P2P Instant Boot)
+   BarqChat v8 — Service Worker (Calls-Only Instant Boot)
    ========================================================= */
 
-const APP_CACHE = 'barqchat-mono-v7';
-const CDN_CACHE = 'barqchat-cdn-v7';
+const APP_CACHE = 'barqchat-calls-v8';
+const CDN_CACHE = 'barqchat-cdn-v8';
 
 const CORE_ASSETS = [
   './',
@@ -11,15 +11,13 @@ const CORE_ASSETS = [
   './style.css',
   './engine.js',
   './app.js',
-  './manifest.json',
-  './icon.svg'
+  './manifest.json'
 ];
 
 const CACHEABLE_CDN_HOSTS = [
   'fonts.googleapis.com',
   'fonts.gstatic.com',
-  'unpkg.com',
-  'cdnjs.cloudflare.com'
+  'unpkg.com'
 ];
 
 const NETWORK_ONLY_HOSTS = [
