@@ -1,8 +1,8 @@
 /* =========================================================
-   BarqChat v7 — المحرك التفاعلي الكامل (app.js)
-   Zero-Login P2P Calls & Direct File Transfer
-   Cosmic Orbit Seats + Pro Video HUD + Single-Use Links
-   Waiting Room + Post-Call Ratings + Hidden Ad Gate + Auto Domain Meta
+   BarqChat v8 — التطبيق التفاعلي النظيف للمكالمات فقط (app.js)
+   Instant 0ms Link Pre-Join + Pre-Warmed Firebase Auth
+   Zero-Gravity Floating Seats + Mixed Camera/Audio Video Stage
+   Single-Use Links + Waiting Room + Post-Call Ratings + Hidden Ads
    ========================================================= */
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
@@ -14,9 +14,8 @@ import {
 
 import {
   AVATAR_CATALOG, getAvatarSvg,
-  generateRoomCode, generatePeerId, generateToken, sha256Hex,
-  formatDuration, formatFileSize, formatSpeed, compressImageWebP,
-  SoundKit, BarqMeshEngine
+  generateRoomCode, generatePeerId, generateToken, sha256Hex, formatDuration,
+  SoundKit, ZeroGravityArena, BarqMeshEngine
 } from './engine.js';
 
 /* ---------------------------------------------------------
@@ -38,16 +37,16 @@ const auth = getAuth(fbApp);
 const db = getDatabase(fbApp);
 
 /* ---------------------------------------------------------
-   2. مفاتيح التخزين المحلي وحالة التطبيق العامة
+   2. مفاتيح التخزين المحلي وحالة التطبيق
    --------------------------------------------------------- */
 const STORE = {
-  PROFILE: 'barq_v7_profile',
-  PREFS: 'barq_v7_prefs',
-  THEME: 'barq_v7_theme'
+  PROFILE: 'barq_v8_profile',
+  PREFS: 'barq_v8_prefs',
+  THEME: 'barq_v8_theme'
 };
 
 const state = {
-  fbReady: false,
+  fbAuthPromise: null,
   profile: {
     name: '',
     avatarId: 'm1'
@@ -58,34 +57,29 @@ const state = {
     sounds: true
   },
   config: {
-    broadcast: null,
     mirrorDomains: [],
     ads: {
       enabled: false,
       bannerEnabled: false,
       bannerHtml: '',
       gateCallEnabled: false,
-      gateTransferEnabled: false,
       gateHtml: '',
       gateDurationSec: 5
     }
   },
-  // إعدادات إنشاء المكالمة
   setup: {
     maxSeats: 4,
     entryMode: 'auto'
   },
-  // حالة الجلسة النشطة (مكالمة أو نقل ملفات)
   session: {
     active: false,
-    mode: null,       // 'call' | 'transfer'
     roomId: null,
     myPeerId: null,
     isHost: false,
     roomMeta: null,
     startedAt: 0,
     maxPeersSeen: 1,
-    lastQuality: 'ذكي P2P',
+    lastQuality: 'مباشر P2P',
     pinnedPeerId: null,
     unreadInCall: 0,
     minimized: false,
@@ -95,24 +89,24 @@ const state = {
     knockQueue: [],
     unsubs: []
   },
-  // حالة شاشة ما قبل الانضمام للضيف
   prejoin: {
     roomId: null,
     token: null,
     roomMeta: null,
     withVideo: false,
+    ready: false,
     knockRef: null,
     knockUnsub: null
   },
-  // حالة التقييم بعد المكالمة
   rating: {
     stars: 5,
     tags: new Set(),
     meta: null
   },
-  avatarGenderTab: 'male',
+  avatarTab: 'male',
   deferredPwaPrompt: null,
-  engine: null
+  engine: null,
+  floatArena: null
 };
 
 const $ = (id) => document.getElementById(id);
@@ -124,9 +118,9 @@ function refreshIcons() {
 }
 
 /* ---------------------------------------------------------
-   3. الأدوات المساعدة (إشعارات، نوافذ، تخزين، ومظهر)
+   3. الأدوات المساعدة (إشعارات، نوافذ، تخزين، مهلة زمنية)
    --------------------------------------------------------- */
-function toast(message, duration = 3400) {
+function toast(message, duration = 3500) {
   const box = $('toast-container');
   const el = document.createElement('div');
   el.className = 'toast';
@@ -136,6 +130,14 @@ function toast(message, duration = 3400) {
     el.style.opacity = '0';
     setTimeout(() => el.remove(), 220);
   }, duration);
+}
+
+function withTimeout(promise, ms = 8000, timeoutMsg = 'انتهت مهلة الاتصال — تحقق من جودة الإنترنت وحاول مجدداً.') {
+  let timer = null;
+  const t = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(timeoutMsg)), ms);
+  });
+  return Promise.race([promise, t]).finally(() => clearTimeout(timer));
 }
 
 function openModal(id) {
@@ -167,7 +169,7 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', t);
   localStorage.setItem(STORE.THEME, t);
   const meta = $('meta-theme-color');
-  if (meta) meta.setAttribute('content', t === 'light' ? '#f4f4f5' : '#09090b');
+  if (meta) meta.setAttribute('content', t === 'light' ? '#f4f4f6' : '#09090b');
   const iconBtn = $('btn-theme-toggle');
   if (iconBtn) {
     iconBtn.innerHTML = t === 'light'
@@ -184,11 +186,9 @@ function loadLocalProfileAndPrefs() {
     state.profile.avatarId = savedProf.avatarId || 'm1';
   }
   const savedPrefs = loadJSON(STORE.PREFS, null);
-  if (savedPrefs) {
-    state.prefs = { ...state.prefs, ...savedPrefs };
-  }
-  SoundKit.enabled = Boolean(state.prefs.sounds);
+  if (savedPrefs) state.prefs = { ...state.prefs, ...savedPrefs };
 
+  SoundKit.enabled = Boolean(state.prefs.sounds);
   $('home-name-input').value = state.profile.name;
   $('prejoin-name-input').value = state.profile.name;
   $('pref-screen-blur').checked = Boolean(state.prefs.screenBlur);
@@ -210,23 +210,31 @@ function syncAvatarPreviews() {
 function getEffectiveName() {
   const typed = state.profile.name.trim();
   if (typed) return typed;
-  return state.profile.avatarId.startsWith('f') ? 'ضيفة بارق' : 'ضيف بارق';
+  if (state.profile.avatarId.startsWith('f')) return 'ضيفة بارق';
+  return 'ضيف بارق';
 }
 
 /* ---------------------------------------------------------
-   4. الاتصال الصامت بـ Firebase + تسجيل الدومين التلقائي + الإعلانات المخفية
+   4. الربط الاستباقي الخاطف مع Firebase + تسجيل الدومين + الإعلانات المخفية
    --------------------------------------------------------- */
-async function ensureFirebase() {
-  if (state.fbReady && auth.currentUser) return;
-  await signInAnonymously(auth);
-  state.fbReady = true;
+function ensureFirebase() {
+  if (auth.currentUser) return Promise.resolve(auth.currentUser);
+  if (!state.fbAuthPromise) {
+    state.fbAuthPromise = signInAnonymously(auth)
+      .then((res) => res.user)
+      .catch((err) => {
+        state.fbAuthPromise = null;
+        throw err;
+      });
+  }
+  return state.fbAuthPromise;
 }
 
 async function initBackendServices() {
   try {
     await ensureFirebase();
 
-    // 1. تسجيل الدومين الحالي تلقائياً للوحة التحكم لتوليد خريطة جوجل sitemap.xml بضغطة زر
+    // تسجيل الدومين الحالي تلقائياً للوحة التحكم (لتوليد sitemap.xml بضغطة زر)
     if (location.protocol.startsWith('http')) {
       const cleanPath = location.pathname.replace(/index\.html$/i, '');
       const baseUrl = `${location.origin}${cleanPath.endsWith('/') ? cleanPath : cleanPath + '/'}`;
@@ -243,11 +251,10 @@ async function initBackendServices() {
       }).catch(() => {});
     }
 
-    // 2. مراقبة الإعدادات العامة (التنبيهات، النطاقات البديلة، الإعلانات المخفية افتراضياً)
+    // قراءة إعدادات لوحة التحكم (التنبيهات، النطاقات البديلة، الإعلانات المخفية افتراضياً)
     onValue(ref(db, 'config'), (snap) => {
       const cfg = snap.val() || {};
 
-      // تنبيه إداري عام
       if (cfg.broadcast && cfg.broadcast.active && cfg.broadcast.text) {
         $('admin-broadcast-text').textContent = cfg.broadcast.text;
         $('admin-broadcast-bar').classList.remove('hidden');
@@ -255,28 +262,25 @@ async function initBackendServices() {
         $('admin-broadcast-bar').classList.add('hidden');
       }
 
-      // النطاقات البديلة لمقاومة الحجب
       const mirrors = Array.isArray(cfg.mirrorDomains)
         ? cfg.mirrorDomains
         : Object.values(cfg.mirrorDomains || {});
       state.config.mirrorDomains = mirrors.filter((m) => typeof m === 'string' && m.trim());
       renderMirrorDomains();
 
-      // البنية التحتية للإعلانات (مغلقة افتراضياً ما لم تُفعّل من لوحة التحكم)
       const ads = cfg.ads || {};
       state.config.ads = {
         enabled: Boolean(ads.enabled),
         bannerEnabled: Boolean(ads.enabled && ads.bannerEnabled),
         bannerHtml: String(ads.bannerHtml || ''),
         gateCallEnabled: Boolean(ads.enabled && ads.gateCallEnabled),
-        gateTransferEnabled: Boolean(ads.enabled && ads.gateTransferEnabled),
         gateHtml: String(ads.gateHtml || ''),
         gateDurationSec: Math.max(2, Math.min(15, Number(ads.gateDurationSec || 5)))
       };
       applyAdBannerUI();
     });
   } catch (err) {
-    console.warn('[BarqChat Init]', err);
+    console.warn('[BarqChat Backend]', err);
   }
 }
 
@@ -313,19 +317,12 @@ function applyAdBannerUI() {
   }
 }
 
-// بوابة الإعلان الاختيارية قبل إنشاء مكالمة أو نقل ملفات (تتجاوزها فوراً إذا كانت مغلقة في لوحة التحكم)
-function passAdGateIfEnabled(actionType) {
+function passAdGateIfEnabled() {
   const ads = state.config.ads;
-  const shouldShow = ads.enabled && (
-    (actionType === 'call' && ads.gateCallEnabled) ||
-    (actionType === 'transfer' && ads.gateTransferEnabled)
-  );
-  if (!shouldShow) return Promise.resolve(true);
+  if (!(ads.enabled && ads.gateCallEnabled)) return Promise.resolve(true);
 
   return new Promise((resolve) => {
-    $('ad-gate-title').textContent = actionType === 'call'
-      ? 'شاهد إعلاناً قصيراً لإنشاء المكالمة'
-      : 'شاهد إعلاناً قصيراً لفتح قناة النقل';
+    $('ad-gate-title').textContent = 'شاهد إعلاناً قصيراً لإنشاء المكالمة';
     $('ad-gate-slot').innerHTML = ads.gateHtml.trim() || '<span>مساحة إعلانية داعمة لاستمرارية BarqChat مجاناً</span>';
 
     const btn = $('btn-ad-continue');
@@ -340,7 +337,7 @@ function passAdGateIfEnabled(actionType) {
       if (left <= 0) {
         clearInterval(iv);
         btn.disabled = false;
-        lbl.textContent = 'متابعة الآن';
+        lbl.textContent = 'متابعة لإنشاء المكالمة';
       } else {
         lbl.textContent = `المتابعة خلال ${left} ثوانٍ...`;
       }
@@ -355,16 +352,17 @@ function passAdGateIfEnabled(actionType) {
 }
 
 /* ---------------------------------------------------------
-   5. منتقي الشخصيات الرمزية (ذكور / إناث)
+   5. منتقي الشخصيات الملونة (ذكور / إناث / حيوانات لطيفة)
    --------------------------------------------------------- */
-function renderAvatarPicker(gender = 'male') {
-  state.avatarGenderTab = gender;
-  $('av-tab-male').classList.toggle('active', gender === 'male');
-  $('av-tab-female').classList.toggle('active', gender === 'female');
+function renderAvatarPicker(tab = 'male') {
+  state.avatarTab = tab;
+  $('av-tab-male').classList.toggle('active', tab === 'male');
+  $('av-tab-female').classList.toggle('active', tab === 'female');
+  $('av-tab-animals').classList.toggle('active', tab === 'animals');
 
   const grid = $('avatar-grid');
   grid.innerHTML = '';
-  const items = AVATAR_CATALOG[gender] || AVATAR_CATALOG.male;
+  const items = AVATAR_CATALOG[tab] || AVATAR_CATALOG.male;
 
   items.forEach((item) => {
     const btn = document.createElement('button');
@@ -375,7 +373,7 @@ function renderAvatarPicker(gender = 'male') {
       state.profile.avatarId = item.id;
       saveProfile();
       syncAvatarPreviews();
-      SoundKit.haptic(12);
+      SoundKit.haptic(10);
       closeModal('avatar-modal');
     };
     grid.appendChild(btn);
@@ -383,7 +381,7 @@ function renderAvatarPicker(gender = 'male') {
 }
 
 /* ---------------------------------------------------------
-   6. التنقل بين الشاشات والروابط الذكية (?room=...&token=...)
+   6. التنقل بين الشاشات وبناء وقراءة روابط الدعوة
    --------------------------------------------------------- */
 function showView(viewName) {
   const isHome = viewName === 'home';
@@ -391,8 +389,7 @@ function showView(viewName) {
   $('view-home').classList.toggle('hidden', !isHome);
   $('view-prejoin').classList.toggle('hidden', viewName !== 'prejoin');
   $('view-call').classList.toggle('hidden', viewName !== 'call');
-  $('view-transfer').classList.toggle('hidden', viewName !== 'transfer');
-  document.body.classList.toggle('lock-scroll', viewName === 'call' || viewName === 'transfer');
+  document.body.classList.toggle('lock-scroll', viewName === 'call');
   refreshIcons();
 }
 
@@ -421,34 +418,35 @@ function parseRoomInput(raw) {
 }
 
 /* ---------------------------------------------------------
-   7. إنشاء جلسة جديدة (مكالمة أو قناة نقل مباشر P2P)
+   7. إنشاء مكالمة جديدة (صلاحيات المضيف الكاملة)
    --------------------------------------------------------- */
-async function createNewRoom(mode) {
-  const passed = await passAdGateIfEnabled(mode);
+async function createNewCall() {
+  const passed = await passAdGateIfEnabled();
   if (!passed) return;
 
+  const launchBtn = $('btn-launch-call');
+  launchBtn.disabled = true;
+
   try {
-    await ensureFirebase();
+    await withTimeout(ensureFirebase(), 8000);
     const roomId = generateRoomCode();
     const myPeerId = generatePeerId();
     const now = Date.now();
 
-    const isCall = mode === 'call';
-    const maxSeats = isCall ? state.setup.maxSeats : 4;
-    const entryMode = isCall ? state.setup.entryMode : 'auto';
-    const singleUse = isCall ? Boolean($('setup-single-use').checked) : false;
-    const startVideo = isCall ? Boolean($('setup-start-video').checked) : false;
-    const rawPass = isCall ? $('setup-passcode').value.trim() : '';
+    const maxSeats = state.setup.maxSeats;
+    const entryMode = state.setup.entryMode;
+    const singleUse = Boolean($('setup-single-use').checked);
+    const startVideo = Boolean($('setup-start-video').checked);
+    const rawPass = $('setup-passcode').value.trim();
     const passcodeHash = rawPass ? await sha256Hex(`${roomId}::${rawPass}`) : '';
 
     const initialTokens = {};
     if (singleUse) {
-      const firstTok = generateToken();
-      initialTokens[firstTok] = { used: false, createdAt: now };
+      initialTokens[generateToken()] = { used: false, createdAt: now };
     }
 
     const roomData = {
-      type: mode,
+      type: 'call',
       hostPeerId: myPeerId,
       hostName: getEffectiveName(),
       maxSeats,
@@ -463,11 +461,10 @@ async function createNewRoom(mode) {
       tokens: singleUse ? initialTokens : null
     };
 
-    await set(ref(db, `rooms/${roomId}`), roomData);
+    await withTimeout(set(ref(db, `rooms/${roomId}`), roomData), 8000);
     closeModal('create-call-modal');
 
-    await enterActiveRoom({
-      mode,
+    await enterActiveCall({
       roomId,
       myPeerId,
       isHost: true,
@@ -475,87 +472,118 @@ async function createNewRoom(mode) {
       withVideo: startVideo
     });
 
-    // فتح نافذة مشاركة الرابط فوراً للمضيف لنسخه وإرساله بضغطة واحدة
     openInviteHostModal();
   } catch (err) {
-    toast(err.message || 'تعذر إنشاء الجلسة — تحقق من اتصال الإنترنت.');
+    toast(err.message || 'تعذر إنشاء المكالمة — تأكد من الإنترنت وصلاحية الميكروفون.');
+  } finally {
+    launchBtn.disabled = false;
   }
 }
 
 /* ---------------------------------------------------------
-   8. انضمام الضيف (Pre-Join + التحقق من الرابط لمرة واحدة + غرفة الانتظار)
+   8. شاشة الانضمام الفورية (0ms + شريط حالة حي + مهلة ذكية وإعادة محاولة)
    --------------------------------------------------------- */
-async function inspectAndOpenPrejoin(roomId, token = null) {
+function setPrejoinStatus(kind, text) {
+  const bar = $('prejoin-status-bar');
+  bar.className = `prejoin-status ${kind}`; // 'loading' | 'ready' | 'error'
+  $('prejoin-status-text').textContent = text;
+}
+
+async function openInstantPrejoin(roomId, token = null) {
+  cleanupPrejoinKnock();
+
+  state.prejoin = {
+    roomId,
+    token,
+    roomMeta: null,
+    withVideo: false,
+    ready: false,
+    knockRef: null,
+    knockUnsub: null
+  };
+
+  // فتح شاشة الانضمام فوراً في 0ms قبل انتظار الخادم حتى لا يشعر المستخدم بأي تجمد
+  $('prejoin-room-code').textContent = roomId;
+  $('prejoin-title').textContent = 'الاستعداد للانضمام للمكالمة';
+  $('prejoin-sub').textContent = 'يمكنك تعديل اسمك وشخصيتك بينما نتحقق من الرابط في الخلفية.';
+  $('prejoin-name-input').value = state.profile.name;
+  syncAvatarPreviews();
+
+  $('prejoin-mode-audio').classList.add('active');
+  $('prejoin-mode-video').classList.remove('active');
+  $('prejoin-passcode-wrap').classList.add('hidden');
+  $('prejoin-passcode-input').value = '';
+  $('prejoin-waiting-box').classList.add('hidden');
+  $('prejoin-actions').classList.remove('hidden');
+  $('btn-prejoin-retry').classList.add('hidden');
+
+  $('btn-confirm-join').disabled = true;
+  $('btn-confirm-join-label').textContent = 'جاري الفحص...';
+  setPrejoinStatus('loading', 'جاري التحقق من الرابط وتأمين القناة...');
+
+  showView('prejoin');
+
+  // فحص الغرفة بالتوازي مع مهلة ذكية 8 ثوانٍ
   try {
-    await ensureFirebase();
-    const snap = await get(ref(db, `rooms/${roomId}`));
+    await withTimeout(ensureFirebase(), 8000, 'تعذر الاتصال بالخادم — تحقق من الإنترنت ثم اضغط إعادة المحاولة.');
+    const snap = await withTimeout(get(ref(db, `rooms/${roomId}`)), 8000, 'استغرق فحص الرابط وقتاً طويلاً — جرّب إعادة المحاولة.');
     const room = snap.val();
 
     if (!room || room.burned) {
-      toast('هذه الجلسة انتهت أو تم حرق الرابط الخاص بها.');
-      history.replaceState({}, '', location.pathname);
+      setPrejoinStatus('error', 'هذا الرابط منتهي الصلاحية أو تم حرقه من قِبل المضيف.');
+      $('prejoin-title').textContent = 'المكالمة غير متاحة';
+      $('btn-confirm-join-label').textContent = 'الرابط منتهٍ';
+      toast('هذا الرابط انتهت صلاحيته أو غير موجود.');
       return;
     }
 
     if (room.locked) {
-      toast('قام المضيف بقفل هذه الغرفة — لا يمكن دخول مشاركين جدد.');
+      setPrejoinStatus('error', 'قام المضيف بقفل الغرفة — لا يمكن دخول مشاركين جدد حالياً.');
+      $('prejoin-title').textContent = 'الغرفة مقفلة';
+      $('btn-confirm-join-label').textContent = 'مقفلة';
       return;
     }
 
     const currentPeers = Object.keys(room.peers || {}).length;
     if (currentPeers >= (room.maxSeats || 4)) {
-      toast(`اكتمل عدد المقاعد (${room.maxSeats || 4}) في هذه الجلسة.`);
+      setPrejoinStatus('error', `اكتمل عدد المقاعد (${room.maxSeats || 4}) في هذه المكالمة.`);
+      $('prejoin-title').textContent = 'الغرفة ممتلئة';
+      $('btn-confirm-join-label').textContent = 'ممتلئة';
       return;
     }
 
     if (room.singleUse) {
       if (!token) {
-        toast('هذه الغرفة تتطلب رابط دعوة خاصاً لمرة واحدة من المضيف.');
+        setPrejoinStatus('error', 'هذه المكالمة تتطلب رابط دعوة خاصاً لمرة واحدة من المضيف.');
+        $('btn-confirm-join-label').textContent = 'رابط غير صالح';
         return;
       }
-      const tokSnap = await get(ref(db, `rooms/${roomId}/tokens/${token}`));
+      const tokSnap = await withTimeout(get(ref(db, `rooms/${roomId}/tokens/${token}`)), 6000);
       if (!tokSnap.exists() || tokSnap.val().used) {
-        toast('هذا الرابط المخصص لمرة واحدة استُخدم مسبقاً وانتهت صلاحيته.');
-        history.replaceState({}, '', location.pathname);
+        setPrejoinStatus('error', 'هذا الرابط المخصص لمرة واحدة استُخدم مسبقاً واحترق.');
+        $('btn-confirm-join-label').textContent = 'رابط مستخدم';
         return;
       }
     }
 
-    state.prejoin = {
-      roomId,
-      token,
-      roomMeta: room,
-      withVideo: false,
-      knockRef: null,
-      knockUnsub: null
-    };
+    // الرابط سليم 100% — تفعيل الدخول فوراً
+    state.prejoin.roomMeta = room;
+    state.prejoin.ready = true;
 
-    const isCall = room.type === 'call';
-    $('prejoin-type-badge').textContent = isCall ? 'دعوة مكالمة مباشرة' : 'قناة نقل ملفات مباشرة P2P';
-    $('prejoin-room-code').textContent = roomId;
-    $('prejoin-title').textContent = isCall
-      ? `دعوة من ${room.hostName || 'المضيف'}`
-      : `قناة نقل مباشرة مع ${room.hostName || 'المضيف'}`;
+    setPrejoinStatus('ready', `الرابط نشط (${currentPeers}/${room.maxSeats || 4} مقاعد) — جاهز للدخول المباشر ✓`);
+    $('prejoin-title').textContent = `دعوة من ${room.hostName || 'المضيف'}`;
     $('prejoin-sub').textContent = room.entryMode === 'approval'
       ? 'الغرفة بنظام غرفة الانتظار — سيوافق المضيف على دخولك فوراً.'
-      : 'اختر اسمك وشخصيتك الرمزية للانضمام المباشر بلا تسجيل.';
-
-    $('prejoin-name-input').value = state.profile.name;
-    syncAvatarPreviews();
-
-    $('prejoin-av-toggle-wrap').classList.toggle('hidden', !isCall);
-    $('prejoin-mode-audio').classList.add('active');
-    $('prejoin-mode-video').classList.remove('active');
+      : 'اضغط «انضمام الآن» للاتصال المباشر بالصوت أو الفيديو.';
 
     $('prejoin-passcode-wrap').classList.toggle('hidden', !room.hasPasscode);
-    $('prejoin-passcode-input').value = '';
-    $('prejoin-waiting-box').classList.add('hidden');
-    $('prejoin-actions').classList.remove('hidden');
     $('btn-confirm-join').disabled = false;
-
-    showView('prejoin');
+    $('btn-confirm-join-label').textContent = 'انضمام الآن';
   } catch (err) {
-    toast(err.message || 'تعذر قراءة بيانات الغرفة.');
+    setPrejoinStatus('error', err.message || 'تعذر التحقق من الرابط — تحقق من الإنترنت.');
+    $('btn-confirm-join-label').textContent = 'تعذر الاتصال';
+    $('btn-prejoin-retry').classList.remove('hidden');
+    toast(err.message || 'تعذر الاتصال بالخادم.');
   }
 }
 
@@ -563,15 +591,15 @@ async function consumeSingleUseTokenAtomically(roomId, token, guestName) {
   if (!token) return true;
   const tokRef = ref(db, `rooms/${roomId}/tokens/${token}`);
   const result = await runTransaction(tokRef, (curr) => {
-    if (!curr || curr.used) return; // إلغاء المعاملة إذا استُخدم الرابط
+    if (!curr || curr.used) return;
     return { ...curr, used: true, usedAt: Date.now(), usedBy: guestName };
   });
   return Boolean(result.committed);
 }
 
 async function confirmGuestJoin() {
-  const { roomId, token, roomMeta, withVideo } = state.prejoin;
-  if (!roomId || !roomMeta) return;
+  const { roomId, token, roomMeta, withVideo, ready } = state.prejoin;
+  if (!roomId || !roomMeta || !ready) return;
 
   const typedName = $('prejoin-name-input').value.trim();
   if (typedName) {
@@ -580,28 +608,28 @@ async function confirmGuestJoin() {
     saveProfile();
   }
 
-  // التحقق من الرمز السري الاختياري
   if (roomMeta.hasPasscode) {
     const enteredPass = $('prejoin-passcode-input').value.trim();
     const enteredHash = await sha256Hex(`${roomId}::${enteredPass}`);
     if (enteredHash !== roomMeta.passcodeHash) {
-      return toast('الرمز السري للغرفة غير صحيح.');
+      setPrejoinStatus('error', 'الرمز السري للغرفة غير صحيح — حاول مجدداً.');
+      return toast('الرمز السري غير صحيح.');
     }
   }
 
   $('btn-confirm-join').disabled = true;
+  $('btn-confirm-join-label').textContent = 'جاري الدخول...';
+  setPrejoinStatus('loading', 'جاري فتح الميكروفون وتأمين الاتصال المباشر...');
 
   try {
-    // إعادة فحص سريع لحالة الغرفة قبل الدخول
-    const freshSnap = await get(ref(db, `rooms/${roomId}`));
+    const freshSnap = await withTimeout(get(ref(db, `rooms/${roomId}`)), 7000);
     const fresh = freshSnap.val();
-    if (!fresh || fresh.burned) throw new Error('انتهت هذه الجلسة.');
-    if (fresh.locked) throw new Error('أقفل المضيف هذه الغرفة.');
+    if (!fresh || fresh.burned) throw new Error('انتهت هذه المكالمة للتو.');
+    if (fresh.locked) throw new Error('قام المضيف بقفل الغرفة.');
     if (Object.keys(fresh.peers || {}).length >= (fresh.maxSeats || 4)) {
-      throw new Error('اكتملت جميع المقاعد في الغرفة.');
+      throw new Error('اكتملت جميع المقاعد في المكالمة.');
     }
 
-    // استهلاك وحرق الرابط المخصص لمرة واحدة ذرياً
     if (fresh.singleUse) {
       const ok = await consumeSingleUseTokenAtomically(roomId, token, getEffectiveName());
       if (!ok) throw new Error('تم استخدام هذا الرابط مسبقاً وانتهت صلاحيته.');
@@ -609,8 +637,8 @@ async function confirmGuestJoin() {
 
     const myPeerId = generatePeerId();
 
-    // إذا كانت الغرفة بنظام غرفة الانتظار
     if (fresh.entryMode === 'approval') {
+      setPrejoinStatus('loading', 'تم إرسال طلب الانضمام — بانتظار موافقة المضيف...');
       $('prejoin-waiting-box').classList.remove('hidden');
       $('prejoin-actions').classList.add('hidden');
 
@@ -631,26 +659,30 @@ async function confirmGuestJoin() {
         if (val.status === 'approved') {
           cleanupPrejoinKnock();
           remove(knockRef).catch(() => {});
-          await enterActiveRoom({
-            mode: fresh.type,
-            roomId,
-            myPeerId,
-            isHost: false,
-            roomMeta: fresh,
-            withVideo
-          });
+          try {
+            await enterActiveCall({
+              roomId,
+              myPeerId,
+              isHost: false,
+              roomMeta: fresh,
+              withVideo
+            });
+          } catch (e) {
+            toast(e.message || 'تعذر فتح الميكروفون.');
+            showView('home');
+          }
         } else if (val.status === 'denied') {
           cleanupPrejoinKnock();
           remove(knockRef).catch(() => {});
-          toast('لم يوافق المضيف على طلب الدخول.');
+          toast('لم يوافق المضيف على طلب الانضمام.');
+          history.replaceState({}, '', location.pathname);
           showView('home');
         }
       });
       return;
     }
 
-    await enterActiveRoom({
-      mode: fresh.type,
+    await enterActiveCall({
       roomId,
       myPeerId,
       isHost: false,
@@ -658,8 +690,10 @@ async function confirmGuestJoin() {
       withVideo
     });
   } catch (err) {
-    toast(err.message || 'تعذر الانضمام للغرفة.');
+    setPrejoinStatus('error', err.message || 'تعذر الانضمام — تحقق من صلاحية الميكروفون والإنترنت.');
+    toast(err.message || 'تعذر الانضمام للمكالمة.');
     $('btn-confirm-join').disabled = false;
+    $('btn-confirm-join-label').textContent = 'انضمام الآن';
   }
 }
 
@@ -675,21 +709,20 @@ function cleanupPrejoinKnock() {
 }
 
 /* ---------------------------------------------------------
-   9. تشغيل الجلسة النشطة (مكالمة فضائية أو قناة نقل مباشر)
+   9. تشغيل المكالمة النشطة (الطفو الحر + الفيديو المختلط + Trickle ICE)
    --------------------------------------------------------- */
-async function enterActiveRoom({ mode, roomId, myPeerId, isHost, roomMeta, withVideo = false }) {
+async function enterActiveCall({ roomId, myPeerId, isHost, roomMeta, withVideo = false }) {
   cleanupActiveSession(false);
 
   state.session = {
     active: true,
-    mode,
     roomId,
     myPeerId,
     isHost,
     roomMeta: { ...roomMeta },
     startedAt: Date.now(),
     maxPeersSeen: 1,
-    lastQuality: 'ذكي P2P',
+    lastQuality: 'مباشر P2P',
     pinnedPeerId: null,
     unreadInCall: 0,
     minimized: false,
@@ -700,7 +733,6 @@ async function enterActiveRoom({ mode, roomId, myPeerId, isHost, roomMeta, withV
     unsubs: []
   };
 
-  // تحديث شريط العنوان بدون كشف التوكن المحترق
   history.replaceState({}, '', `${location.pathname}?room=${encodeURIComponent(roomId)}`);
 
   const myProfile = {
@@ -710,7 +742,6 @@ async function enterActiveRoom({ mode, roomId, myPeerId, isHost, roomMeta, withV
   };
 
   state.engine = new BarqMeshEngine({
-    mode,
     myPeerId,
     myProfile,
     lowBandwidth: state.prefs.lowBw,
@@ -725,12 +756,7 @@ async function enterActiveRoom({ mode, roomId, myPeerId, isHost, roomMeta, withV
     onPeersChange: (peers) => handlePeersChanged(peers),
     onSpeakingChange: (peerId, speaking) => handleSpeakingChanged(peerId, speaking),
     onVideoModeChange: (hasAnyVideo, localStream) => handleVideoModeChanged(hasAnyVideo, localStream),
-    onDataMessage: (msg) => handleIncomingP2PChat(msg),
-    onFileProgress: (info) => upsertTransferItemCard(info),
-    onFileReceived: (info) => {
-      SoundKit.playDone();
-      toast(`تم استلام الملف: ${info.name}`);
-    },
+    onDataMessage: (msg) => handleIncomingChat(msg),
     onQualityUpdate: (label) => {
       state.session.lastQuality = label;
       $('call-net-quality-pill').textContent = label;
@@ -738,29 +764,26 @@ async function enterActiveRoom({ mode, roomId, myPeerId, isHost, roomMeta, withV
     onModerationCommand: (cmd) => handleModerationReceived(cmd)
   });
 
-  if (mode === 'call') {
-    await state.engine.initLocalMedia({ withAudio: true, withVideo });
-    setupCallViewUI(roomId, roomMeta, withVideo);
-    showView('call');
-  } else {
-    await state.engine.initLocalMedia({ withAudio: false, withVideo: false });
-    setupTransferViewUI(roomId);
-    showView('transfer');
+  await state.engine.initLocalMedia({ withVideo });
+  setupCallViewUI(roomId, roomMeta, withVideo);
+  showView('call');
+
+  if (!state.floatArena) {
+    state.floatArena = new ZeroGravityArena($('float-arena'), refreshIcons);
+  }
+  if (!state.engine.hasAnyVideo()) {
+    state.floatArena.start();
   }
 
-  // قراءة الأعضاء الموجودين حالياً قبل تسجيل أنفسنا للربط بهم (Mesh)
+  // قراءة المشاركين الحاليين قبل تسجيل حضورنا لبدء الربط الخاطف (Mesh)
   const existingPeersSnap = await get(ref(db, `rooms/${roomId}/peers`));
   const existingPeers = existingPeersSnap.val() || {};
 
-  // تسجيل حضورنا في الغرفة مع حذف تلقائي عند انقطاع التبويب
   const myPeerRef = ref(db, `rooms/${roomId}/peers/${myPeerId}`);
-  await set(myPeerRef, {
-    ...myProfile,
-    joinedAt: Date.now()
-  });
+  await set(myPeerRef, { ...myProfile, joinedAt: Date.now() });
   onDisconnect(myPeerRef).remove();
 
-  // الاستماع لإشارات الربط WebRTC
+  // الاستماع الفوري لإشارات Trickle ICE
   const sigRef = ref(db, `signals/${roomId}/${myPeerId}`);
   onDisconnect(sigRef).remove();
   const uSig = onChildAdded(sigRef, async (snap) => {
@@ -772,20 +795,20 @@ async function enterActiveRoom({ mode, roomId, myPeerId, isHost, roomMeta, withV
   });
   state.session.unsubs.push(uSig);
 
-  // ربط WebRTC مع جميع المشاركين السابقين في الغرفة
+  // بدء ربط WebRTC بالتوازي مع جميع الموجودين
   for (const [peerId, meta] of Object.entries(existingPeers)) {
     if (peerId !== myPeerId) {
       state.engine.connectToPeer(peerId, meta).catch(() => {});
     }
   }
 
-  // مراقبة تغيرات الغرفة الحية (القفل، الحرق، الصلاحيات، الروابط لمرة واحدة)
+  // مراقبة تغيرات الغرفة (الحرق، القفل، الصلاحيات، الروابط لمرة واحدة)
   const uRoom = onValue(ref(db, `rooms/${roomId}`), (snap) => {
     const r = snap.val();
     if (!r || r.burned) {
       if (state.session.active) {
-        toast('انتهت الجلسة وتم حرق الرابط للجميع.');
-        leaveActiveRoom(false);
+        toast('انتهت المكالمة وتم حرق الرابط للجميع.');
+        leaveActiveCall(false);
       }
       return;
     }
@@ -795,12 +818,11 @@ async function enterActiveRoom({ mode, roomId, myPeerId, isHost, roomMeta, withV
     $('toggle-approval-mode').checked = r.entryMode === 'approval';
     $('toggle-allow-screen').checked = r.allowScreen !== false;
 
-    // تعطيل زر مشاركة الشاشة للضيوف إذا منعها المضيف
     const screenAllowed = state.session.isHost || r.allowScreen !== false;
     $('btn-call-screen').classList.toggle('hidden', !screenAllowed);
     if (!screenAllowed && state.engine?.screenStream) {
       state.engine.stopScreenShare(true);
-      toast('أوقف المضيف صلاحية مشاركة الشاشة للضيوف.');
+      toast('أوقف المضيف صلاحية مشاركة الشاشة.');
     }
 
     if (r.singleUse && state.session.isHost) {
@@ -809,20 +831,22 @@ async function enterActiveRoom({ mode, roomId, myPeerId, isHost, roomMeta, withV
   });
   state.session.unsubs.push(uRoom);
 
-  // مراقبة خروج المشاركين من قاعدة البيانات
+  // مراقبة مغادرة أي مشارك
   const uPeers = onValue(ref(db, `rooms/${roomId}/peers`), (snap) => {
     const liveIds = new Set(Object.keys(snap.val() || {}));
     if (!state.engine) return;
     for (const pid of Array.from(state.engine.peers.keys())) {
       if (!liveIds.has(pid)) {
+        const departedName = state.engine.peers.get(pid)?.meta?.name || 'مشارك';
         state.engine.removePeer(pid);
         SoundKit.playLeave();
+        toast(`غادر ${departedName} المكالمة.`, 2200);
       }
     }
   });
   state.session.unsubs.push(uPeers);
 
-  // إذا كنت المضيف: راقب غرفة الانتظار (Knocks)
+  // غرفة الانتظار للمضيف
   if (isHost) {
     const uKnocks = onValue(ref(db, `rooms/${roomId}/knocks`), (snap) => {
       const knocks = Object.values(snap.val() || {}).filter((k) => k && k.status === 'waiting');
@@ -839,7 +863,7 @@ async function enterActiveRoom({ mode, roomId, myPeerId, isHost, roomMeta, withV
 }
 
 /* ---------------------------------------------------------
-   10. واجهة المكالمة الفضائية الدوارة + مسرح الفيديو الاحترافي
+   10. واجهة المكالمة (الطفو الحر التفاعلي + مسرح الفيديو المختلط)
    --------------------------------------------------------- */
 function setupCallViewUI(roomId, roomMeta, withVideo) {
   $('call-room-title').textContent = roomId;
@@ -873,92 +897,34 @@ function handlePeersChanged(peers) {
   if (!state.session.active) return;
 
   if (peers.length > state.session.maxPeersSeen) {
-    if (state.session.maxPeersSeen >= 1 && peers.length > 1) SoundKit.playJoin();
+    if (peers.length > 1) SoundKit.playJoin();
     state.session.maxPeersSeen = peers.length;
   }
 
-  if (state.session.mode === 'call') {
-    const maxSeats = state.session.roomMeta?.maxSeats || 4;
-    $('orbit-seat-counter').textContent = `${peers.length} / ${maxSeats} مقاعد`;
-    renderOrbitSeats(peers);
-    if (state.engine?.hasAnyVideo()) {
-      renderVideoGrid(peers);
-    }
-    renderPeerStatePill(peers);
-    if (state.session.isHost) renderHostParticipantsList(peers);
-  } else {
-    renderTransferPeersStrip(peers);
+  const maxSeats = state.session.roomMeta?.maxSeats || 4;
+  $('float-seat-counter').textContent = `${peers.length} / ${maxSeats} مقاعد`;
+
+  if (state.floatArena) {
+    state.floatArena.syncPeers(peers);
   }
+  if (state.engine?.hasAnyVideo()) {
+    handleVideoModeChanged(true, state.engine.getActiveLocalVideoStream());
+  }
+  renderPeerStatePill(peers);
+  if (state.session.isHost) renderHostParticipantsList(peers);
 }
 
-// تحديث توهج المقعد وإطار الفيديو عند الكلام دون إعادة رسم DOM (سلاسة 60fps بلا تقطع)
 function handleSpeakingChanged(peerId, speaking) {
-  const seatCard = document.querySelector(`[data-seat-id="${peerId}"]`);
-  if (seatCard) seatCard.classList.toggle('speaking', speaking);
+  if (state.floatArena) state.floatArena.setSpeaking(peerId, speaking);
   const videoTile = document.querySelector(`[data-tile-id="${peerId}"]`);
   if (videoTile) videoTile.classList.toggle('speaking', speaking);
 }
 
-// رسم المقاعد الفضائية العائمة الدوارة حول المدار مع دوران عكسي متزامن للأسماء
-function renderOrbitSeats(peers) {
-  const ring = $('orbit-ring');
-  const count = peers.length;
-  ring.classList.toggle('solo', count <= 1);
-  ring.innerHTML = '';
-
-  peers.forEach((p, idx) => {
-    const angle = count <= 1 ? 0 : Math.round((360 / count) * idx - 90);
-    const dist = count <= 1 ? '0px' : 'var(--orbit-radius)';
-
-    const node = document.createElement('div');
-    node.className = 'orbit-seat-node';
-    node.style.setProperty('--seat-angle', `${angle}deg`);
-    node.style.setProperty('--seat-dist', dist);
-
-    const upright = document.createElement('div');
-    upright.className = 'orbit-seat-upright';
-
-    const card = document.createElement('div');
-    card.className = `orbit-seat-card ${p.speaking ? 'speaking' : ''}`;
-    card.dataset.seatId = p.id;
-    card.style.setProperty('--bob-delay', `${idx * -1.1}s`);
-
-    const avWrap = document.createElement('div');
-    avWrap.className = 'seat-avatar-wrap';
-    avWrap.innerHTML = `
-      <span class="seat-speaking-ring"></span>
-      <div class="avatar-svg-box">${getAvatarSvg(p.avatarId)}</div>
-      ${p.muted ? '<span class="seat-muted-chip"><i data-lucide="mic-off"></i></span>' : ''}
-    `;
-
-    const nameEl = document.createElement('span');
-    nameEl.className = 'seat-name';
-    nameEl.textContent = p.name;
-
-    const tagEl = document.createElement('span');
-    tagEl.className = 'seat-sub-tag';
-    tagEl.textContent = p.isMe ? (p.isHost ? 'أنت • المضيف' : 'أنت') : (p.isHost ? 'المضيف' : (p.connected ? 'متصل' : 'يربط...'));
-
-    const wave = document.createElement('div');
-    wave.className = 'seat-wave';
-    wave.innerHTML = '<i></i><i></i><i></i><i></i>';
-
-    card.append(avWrap, nameEl, tagEl, wave);
-    upright.appendChild(card);
-    node.appendChild(upright);
-    ring.appendChild(node);
-  });
-
-  refreshIcons();
-}
-
-// التبديل التلقائي بين المدار الفضائي (صوت) ومسرح الفيديو الثابت (عند فتح أي كاميرا)
 function handleVideoModeChanged(hasAnyVideo, localStream) {
-  if (state.session.mode !== 'call') return;
+  if (!state.session.active) return;
 
   const screen = $('view-call');
-  const orbitStage = $('orbit-stage');
-  const orbitRing = $('orbit-ring');
+  const floatStage = $('float-stage');
   const videoStage = $('video-stage');
   const pipWrap = $('local-pip-wrap');
   const localVid = $('local-call-video');
@@ -968,12 +934,17 @@ function handleVideoModeChanged(hasAnyVideo, localStream) {
   const hasRemotePeers = peers.length > 1;
 
   screen.classList.toggle('video-mode', hasAnyVideo);
-  orbitStage.classList.toggle('hidden', hasAnyVideo);
-  orbitRing.classList.toggle('paused', hasAnyVideo);
+  floatStage.classList.toggle('hidden', hasAnyVideo);
   videoStage.classList.toggle('hidden', !hasAnyVideo);
   fitBtn.classList.toggle('hidden', !hasAnyVideo);
 
-  // نافذة كاميرتك العائمة القابلة للسحب تظهر متى ما كان هناك مشاركون آخرون وكاميرتك تعمل
+  // إيقاف فيزياء الطفو مؤقتاً أثناء الفيديو لتوفير المعالج، وإعادة تشغيلها فور العودة للصوت
+  if (state.floatArena) {
+    if (hasAnyVideo) state.floatArena.stop();
+    else state.floatArena.start();
+  }
+
+  // نافذة كاميرتك العائمة تظهر عند وجود مشاركين آخرين مع تشغيل كاميرتك (حتى لو بقي صديقك بصوت فقط)
   const showLocalPip = Boolean(localStream && hasRemotePeers);
   pipWrap.classList.toggle('hidden', !showLocalPip);
   if (showLocalPip) {
@@ -1003,9 +974,9 @@ function handleVideoModeChanged(hasAnyVideo, localStream) {
   refreshIcons();
 }
 
+// شبكة الفيديو الذكية مع دعم كامل للمكالمة المختلطة (كاميرا مقابل شخصية صوتية ملونة)
 function renderVideoGrid(peers) {
   const grid = $('video-grid');
-  // إذا كان هناك مشاركون آخرون وكاميرتك في نافذة PiP العائمة، نعرض المشاركين فقط في الشبكة بملء الشاشة
   const displayPeers = peers.length > 1
     ? peers.filter((p) => !p.isMe)
     : peers;
@@ -1032,9 +1003,23 @@ function renderVideoGrid(peers) {
       vid.play().catch(() => {});
       tile.appendChild(vid);
     } else {
+      // الطرف الآخر لم يفتح الكاميرا: عرض أنيق لشخصيته الافتراضية وحالته الصوتية الحية
       const ph = document.createElement('div');
       ph.className = 'video-audio-placeholder';
-      ph.innerHTML = `<div class="avatar-svg-box">${getAvatarSvg(p.avatarId)}</div><span class="seat-sub-tag">${p.name}</span>`;
+      ph.innerHTML = `
+        <div class="float-avatar-wrap">
+          <span class="float-speaking-ring"></span>
+          <div class="avatar-svg-box">${getAvatarSvg(p.avatarId)}</div>
+          ${p.muted ? '<span class="float-muted-chip"><i data-lucide="mic-off"></i></span>' : ''}
+        </div>
+        <strong class="audio-peer-title"></strong>
+        <span class="audio-only-badge">
+          <i data-lucide="${p.muted ? 'mic-off' : 'video-off'}"></i>
+          <span>${p.muted ? 'صوت مكتوم • الكاميرا مغلقة' : 'الكاميرا مغلقة • صوت فقط'}</span>
+        </span>
+        <div class="seat-wave"><i></i><i></i><i></i><i></i></div>
+      `;
+      ph.querySelector('.audio-peer-title').textContent = p.name;
       tile.appendChild(ph);
     }
 
@@ -1043,8 +1028,16 @@ function renderVideoGrid(peers) {
 
     const nameTag = document.createElement('span');
     nameTag.className = 'video-tile-name';
-    nameTag.innerHTML = `${p.muted ? '<i data-lucide="mic-off" style="width:13px;height:13px"></i>' : ''}<span>${p.name}</span>`;
-
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = p.name;
+    if (p.muted) {
+      const ic = document.createElement('i');
+      ic.setAttribute('data-lucide', 'mic-off');
+      ic.style.width = '13px';
+      ic.style.height = '13px';
+      nameTag.appendChild(ic);
+    }
+    nameTag.appendChild(nameSpan);
     overlay.appendChild(nameTag);
 
     if (displayPeers.length > 1) {
@@ -1063,6 +1056,7 @@ function renderVideoGrid(peers) {
     tile.appendChild(overlay);
     grid.appendChild(tile);
   });
+
   refreshIcons();
 }
 
@@ -1156,16 +1150,11 @@ function openInviteHostModal() {
   if (!roomId || !roomMeta) return;
 
   const isSingleUse = Boolean(roomMeta.singleUse);
-  $('invite-modal-title').textContent = isHost ? 'إدارة الجلسة ومشاركة الروابط' : 'مشاركة رابط الجلسة';
+  $('invite-modal-title').textContent = isHost ? 'إدارة المكالمة ومشاركة الرابط' : 'مشاركة رابط المكالمة';
 
-  // إظهار الرابط العام (أو إخفاؤه للمضيف إذا فعّل وضع الروابط لمرة واحدة فقط)
   $('standard-link-box').classList.toggle('hidden', isSingleUse);
   if (!isSingleUse) {
-    const url = buildRoomShareUrl(roomId);
-    $('share-room-url').value = url;
-    const qrBox = $('share-qr-box');
-    qrBox.innerHTML = '';
-    if (window.QRCode) new window.QRCode(qrBox, { text: url, width: 156, height: 156 });
+    $('share-room-url').value = buildRoomShareUrl(roomId);
   }
 
   $('single-use-section').classList.toggle('hidden', !(isHost && isSingleUse));
@@ -1187,7 +1176,7 @@ function renderSingleUseTokensList(tokensObj) {
   const entries = Object.entries(tokensObj || {}).sort((a, b) => (b[1]?.createdAt || 0) - (a[1]?.createdAt || 0));
 
   if (entries.length === 0) {
-    list.innerHTML = '<small class="muted-xs">اضغط «رابط جديد» لتوليد رابط مخصص لضيف واحد.</small>';
+    list.innerHTML = '<small class="muted-xs">اضغط «رابط جديد» لتوليد رابط خاص بضيف واحد.</small>';
     return;
   }
 
@@ -1196,7 +1185,14 @@ function renderSingleUseTokensList(tokensObj) {
     row.className = `token-row ${info.used ? 'used' : ''}`;
 
     const left = document.createElement('div');
-    left.innerHTML = `<span class="token-code">${tok}</span><small style="display:block;color:var(--text-muted)">${info.used ? `استُخدم بواسطة ${info.usedBy || 'ضيف'} واحترق` : 'نشط لمرة واحدة'}</small>`;
+    const codeSpan = document.createElement('span');
+    codeSpan.className = 'token-code';
+    codeSpan.textContent = tok;
+    const sub = document.createElement('small');
+    sub.style.display = 'block';
+    sub.style.color = 'var(--text-muted)';
+    sub.textContent = info.used ? `استُخدم بواسطة ${info.usedBy || 'ضيف'} واحترق` : 'نشط لمرة واحدة';
+    left.append(codeSpan, sub);
     row.appendChild(left);
 
     if (!info.used) {
@@ -1204,8 +1200,7 @@ function renderSingleUseTokensList(tokensObj) {
       copyBtn.className = 'btn-solid-sm';
       copyBtn.innerHTML = '<i data-lucide="copy"></i><span>نسخ</span>';
       copyBtn.onclick = () => {
-        const url = buildRoomShareUrl(state.session.roomId, tok);
-        navigator.clipboard.writeText(url);
+        navigator.clipboard.writeText(buildRoomShareUrl(state.session.roomId, tok));
         toast('تم نسخ رابط الضيف لمرة واحدة.');
       };
       row.appendChild(copyBtn);
@@ -1226,7 +1221,12 @@ function renderHostParticipantsList(peers) {
 
     const info = document.createElement('div');
     info.className = 'participant-admin-info';
-    info.innerHTML = `<div class="avatar-svg-box sm">${getAvatarSvg(p.avatarId)}</div><strong>${p.name} ${p.isMe ? '(أنت)' : ''}</strong>`;
+    const av = document.createElement('div');
+    av.className = 'avatar-svg-box sm';
+    av.innerHTML = getAvatarSvg(p.avatarId);
+    const strong = document.createElement('strong');
+    strong.textContent = `${p.name}${p.isMe ? ' (أنت)' : ''}`;
+    info.append(av, strong);
     row.appendChild(info);
 
     if (!p.isMe) {
@@ -1248,7 +1248,7 @@ function renderHostParticipantsList(peers) {
         state.engine.sendModeration(p.id, 'kick');
         await remove(ref(db, `rooms/${state.session.roomId}/peers/${p.id}`)).catch(() => {});
         state.engine.removePeer(p.id);
-        toast(`تم إخراج ${p.name} من الجلسة.`);
+        toast(`تم إخراج ${p.name} من المكالمة.`);
       };
 
       btns.append(muteBtn, kickBtn);
@@ -1266,116 +1266,29 @@ function handleModerationReceived(cmd) {
     refreshIcons();
     toast('قام المضيف بكتم الميكروفون الخاص بك.');
   } else if (cmd === 'kick') {
-    toast('قام المضيف بإنهاء مشاركتك في هذه الجلسة.');
-    leaveActiveRoom(false);
+    toast('قام المضيف بإنهاء مشاركتك في المكالمة.');
+    leaveActiveCall(false);
   }
 }
 
 /* ---------------------------------------------------------
-   12. غرفة النقل المباشر P2P والمحادثة المؤقتة
+   12. الرسائل السريعة داخل المكالمة
    --------------------------------------------------------- */
-function setupTransferViewUI(roomId) {
-  $('transfer-room-code').textContent = roomId;
-  $('transfer-peer-status').textContent = 'بانتظار انضمام الطرف الآخر عبر الرابط...';
-  $('transfer-peers-strip').innerHTML = '';
-  $('transfers-queue').innerHTML = '';
-  $('p2p-messages-list').innerHTML = '<div class="empty-mini">ابدأ بكتابة رسالة أو إرسال ملف فور اتصال الطرف الآخر.</div>';
-}
-
-function renderTransferPeersStrip(peers) {
-  const strip = $('transfer-peers-strip');
-  strip.innerHTML = '';
-  peers.forEach((p) => {
-    const chip = document.createElement('div');
-    chip.className = 'peer-chip';
-    chip.innerHTML = `<div class="avatar-svg-box">${getAvatarSvg(p.avatarId)}</div><span>${p.name}${p.isMe ? ' (أنت)' : ''}</span>`;
-    strip.appendChild(chip);
-  });
-
-  const others = peers.filter((p) => !p.isMe && p.connected);
-  $('transfer-peer-status').textContent = others.length > 0
-    ? `نفق P2P مباشر نشط مع ${others.map((o) => o.name).join('، ')}`
-    : 'بانتظار انضمام الطرف الآخر عبر الرابط...';
-}
-
-function upsertTransferItemCard(info) {
-  const queue = $('transfers-queue');
-  let card = document.querySelector(`[data-transfer-id="${info.fileId}"]`);
-  if (!card) {
-    card = document.createElement('div');
-    card.className = 'transfer-item glass-card';
-    card.dataset.transferId = info.fileId;
-    queue.prepend(card);
-  }
-
-  const dirLabel = info.direction === 'out' ? `إرسال إلى ${info.peerName}` : `استلام من ${info.peerName}`;
-  const statusStr = info.done
-    ? 'اكتمل النقل المباشر ✓'
-    : `${info.percent}% • ${formatSpeed(info.speed)}`;
-
-  card.innerHTML = `
-    <div class="transfer-item-top">
-      <strong>${info.name}</strong>
-      <span class="mono-badge">${formatFileSize(info.size)}</span>
-    </div>
-    <div class="transfer-progress-bar">
-      <div class="transfer-progress-fill" style="width:${info.percent}%"></div>
-    </div>
-    <div class="transfer-meta">
-      <span>${dirLabel}</span>
-      <span>${statusStr}</span>
-    </div>
-  `;
-
-  if (info.done && info.url && info.direction === 'in') {
-    const a = document.createElement('a');
-    a.className = 'transfer-dl-btn';
-    a.href = info.url;
-    a.download = info.name;
-    a.innerHTML = '<i data-lucide="download"></i><span>حفظ الملف على جهازك</span>';
-    card.appendChild(a);
-    refreshIcons();
-  }
-}
-
-async function handleSelectedTransferFiles(fileList, forceCompress = false) {
-  if (!fileList || fileList.length === 0 || !state.engine) return;
-  const shouldCompress = forceCompress || Boolean($('transfer-compress-toggle').checked);
-
-  for (const rawFile of Array.from(fileList)) {
-    try {
-      const fileToSend = (shouldCompress && rawFile.type.startsWith('image/'))
-        ? await compressImageWebP(rawFile)
-        : rawFile;
-      await state.engine.sendFileToAllPeers(fileToSend);
-      SoundKit.playDone();
-    } catch (err) {
-      toast(err.message || `تعذر إرسال الملف ${rawFile.name}`);
-    }
-  }
-}
-
-function handleIncomingP2PChat(msg) {
+function handleIncomingChat(msg) {
   SoundKit.playMsg();
-  if (state.session.mode === 'transfer') {
-    appendP2PMessage($('p2p-messages-list'), msg.senderName, msg.text, false, 'p2p-msg');
-  } else {
-    appendP2PMessage($('incall-messages'), msg.senderName, msg.text, false, 'incall-msg');
-    if ($('incall-chat-drawer').classList.contains('hidden')) {
-      state.session.unreadInCall++;
-      const dot = $('incall-chat-dot');
-      dot.textContent = String(state.session.unreadInCall);
-      dot.classList.remove('hidden');
-    }
+  appendInCallMessage(msg.senderName, msg.text, false);
+  if ($('incall-chat-drawer').classList.contains('hidden')) {
+    state.session.unreadInCall++;
+    const dot = $('incall-chat-dot');
+    dot.textContent = String(state.session.unreadInCall);
+    dot.classList.remove('hidden');
   }
 }
 
-function appendP2PMessage(container, sender, text, isMine, cls) {
-  const empty = container.querySelector('.empty-mini');
-  if (empty) empty.remove();
-
+function appendInCallMessage(sender, text, isMine) {
+  const container = $('incall-messages');
   const div = document.createElement('div');
-  div.className = `${cls} ${isMine ? 'mine' : ''}`;
+  div.className = `incall-msg ${isMine ? 'mine' : ''}`;
   const small = document.createElement('small');
   small.textContent = isMine ? 'أنت' : sender;
   const body = document.createElement('div');
@@ -1386,7 +1299,7 @@ function appendP2PMessage(container, sender, text, isMine, cls) {
 }
 
 /* ---------------------------------------------------------
-   13. إنهاء الجلسة، حرق الرابط، وتقييم ما بعد المكالمة
+   13. إنهاء المكالمة، حرق الرابط، وتقييم ما بعد المكالمة
    --------------------------------------------------------- */
 function cleanupActiveSession(notifyPeers = true) {
   clearTimeout(state.session.hudTimer);
@@ -1394,9 +1307,13 @@ function cleanupActiveSession(notifyPeers = true) {
   state.session.unsubs.forEach((u) => { try { u(); } catch (_) {} });
   state.session.unsubs = [];
 
+  if (state.floatArena) state.floatArena.clear();
+
   if (state.session.roomId && state.session.myPeerId) {
-    remove(ref(db, `rooms/${state.session.roomId}/peers/${state.session.myPeerId}`)).catch(() => {});
-    remove(ref(db, `signals/${state.session.roomId}/${state.session.myPeerId}`)).catch(() => {});
+    const rid = state.session.roomId;
+    const pid = state.session.myPeerId;
+    remove(ref(db, `rooms/${rid}/peers/${pid}`)).catch(() => {});
+    remove(ref(db, `signals/${rid}/${pid}`)).catch(() => {});
   }
 
   if (state.engine) {
@@ -1415,11 +1332,9 @@ function cleanupActiveSession(notifyPeers = true) {
   state.session.minimized = false;
 }
 
-function leaveActiveRoom(showRatingIfCall = true) {
-  const wasCall = state.session.mode === 'call';
+function leaveActiveCall(showRating = true) {
   const durationSec = state.session.startedAt ? Math.floor((Date.now() - state.session.startedAt) / 1000) : 0;
   const ratingMeta = {
-    mode: state.session.mode,
     durationSec,
     maxPeers: state.session.maxPeersSeen,
     quality: state.session.lastQuality
@@ -1429,7 +1344,7 @@ function leaveActiveRoom(showRatingIfCall = true) {
   history.replaceState({}, '', location.pathname);
   showView('home');
 
-  if (showRatingIfCall && wasCall && durationSec >= 3) {
+  if (showRating && durationSec >= 3) {
     openRatingModal(ratingMeta);
   }
 }
@@ -1444,8 +1359,8 @@ async function burnCurrentRoomForAll() {
       remove(ref(db, `signals/${roomId}`)).catch(() => {});
     }, 1500);
   } catch (_) {}
-  toast('تم حرق الرابط وإنهاء الجلسة للجميع.');
-  leaveActiveRoom(true);
+  toast('تم حرق الرابط وإنهاء المكالمة للجميع.');
+  leaveActiveCall(true);
 }
 
 function openRatingModal(meta) {
@@ -1477,15 +1392,12 @@ async function submitPostCallRating() {
       ts: Date.now()
     });
     closeModal('rating-modal');
-    toast('شكراً لك! تم إرسال تقييمك لتحسين BarqChat.');
+    toast('شكراً لك! تم إرسال تقييمك بنجاح.');
   } catch (_) {
     closeModal('rating-modal');
   }
 }
 
-/* ---------------------------------------------------------
-   14. فتح النوافذ القانونية والدليل التفاعلي
-   --------------------------------------------------------- */
 function openLegalModal(tab = 'about') {
   document.querySelectorAll('.legal-tabs .seg-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.legal === tab);
@@ -1497,21 +1409,19 @@ function openLegalModal(tab = 'about') {
 }
 
 /* ---------------------------------------------------------
-   15. ربط جميع الأحداث في الواجهة
+   14. ربط جميع أحداث الواجهة
    --------------------------------------------------------- */
 function bindAllEvents() {
   document.querySelectorAll('.modal-close').forEach((btn) => {
     btn.onclick = () => closeModal(btn.dataset.close);
   });
 
-  // إغلاق النوافذ بالضغط على الخلفية
   document.querySelectorAll('.modal-backdrop').forEach((bg) => {
     bg.addEventListener('click', (e) => {
       if (e.target === bg && bg.id !== 'ad-gate-modal') bg.classList.add('hidden');
     });
   });
 
-  // المظهر والأمان الاختياري والتنبيه الإداري
   $('btn-theme-toggle').onclick = () => {
     const curr = document.documentElement.getAttribute('data-theme') || 'dark';
     applyTheme(curr === 'dark' ? 'light' : 'dark');
@@ -1529,7 +1439,6 @@ function bindAllEvents() {
     b.onclick = () => openLegalModal(b.dataset.legal);
   });
 
-  // حفظ تفضيلات الأمان الاختيارية
   $('pref-screen-blur').onchange = (e) => {
     state.prefs.screenBlur = e.target.checked;
     saveJSON(STORE.PREFS, state.prefs);
@@ -1545,7 +1454,6 @@ function bindAllEvents() {
     saveJSON(STORE.PREFS, state.prefs);
   };
 
-  // حجب الشاشة الاختياري عند مغادرة التبويب
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && state.prefs.screenBlur && !(state.engine && state.engine.hasLocalVideo())) {
       $('privacy-curtain').classList.remove('hidden');
@@ -1553,14 +1461,16 @@ function bindAllEvents() {
   });
   $('btn-unlock-curtain').onclick = () => $('privacy-curtain').classList.add('hidden');
 
-  // الهوية المؤقتة ومنتقي الشخصيات (ذكور/إناث)
+  // الاسم والشخصية الافتراضية (ذكور / إناث / حيوانات)
   $('home-name-input').addEventListener('input', (e) => {
     state.profile.name = e.target.value;
     $('prejoin-name-input').value = e.target.value;
     saveProfile();
   });
   const openAvatar = () => {
-    renderAvatarPicker(state.profile.avatarId.startsWith('f') ? 'female' : 'male');
+    const id = state.profile.avatarId || 'm1';
+    const tab = id.startsWith('a') ? 'animals' : (id.startsWith('f') ? 'female' : 'male');
+    renderAvatarPicker(tab);
     openModal('avatar-modal');
   };
   $('btn-open-avatar-picker').onclick = openAvatar;
@@ -1568,10 +1478,10 @@ function bindAllEvents() {
   $('btn-prejoin-avatar').onclick = openAvatar;
   $('av-tab-male').onclick = () => renderAvatarPicker('male');
   $('av-tab-female').onclick = () => renderAvatarPicker('female');
+  $('av-tab-animals').onclick = () => renderAvatarPicker('animals');
 
-  // البابان الرئيسيان والانضمام السريع
+  // إنشاء المكالمة والانضمام السريع
   $('btn-open-create-call').onclick = () => openModal('create-call-modal');
-  $('btn-open-create-transfer').onclick = () => createNewRoom('transfer');
 
   document.querySelectorAll('#setup-max-seats .seg-btn').forEach((b) => {
     b.onclick = () => {
@@ -1585,18 +1495,18 @@ function bindAllEvents() {
       state.setup.entryMode = b.dataset.val;
     };
   });
-  $('btn-launch-call').onclick = () => createNewRoom('call');
+  $('btn-launch-call').onclick = createNewCall;
 
   const triggerQuickJoin = () => {
     const parsed = parseRoomInput($('home-join-input').value);
     if (!parsed) return toast('الصق رابط دعوة أو رمز غرفة صحيحاً.');
     $('home-join-input').value = '';
-    inspectAndOpenPrejoin(parsed.roomId, parsed.token);
+    openInstantPrejoin(parsed.roomId, parsed.token);
   };
   $('btn-home-join').onclick = triggerQuickJoin;
   $('home-join-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') triggerQuickJoin(); });
 
-  // شاشة ما قبل الانضمام للضيف
+  // شاشة ما قبل الانضمام
   $('prejoin-mode-audio').onclick = () => {
     state.prejoin.withVideo = false;
     $('prejoin-mode-audio').classList.add('active');
@@ -1613,8 +1523,11 @@ function bindAllEvents() {
     showView('home');
   };
   $('btn-confirm-join').onclick = confirmGuestJoin;
+  $('btn-prejoin-retry').onclick = () => {
+    if (state.prejoin.roomId) openInstantPrejoin(state.prejoin.roomId, state.prejoin.token);
+  };
 
-  // غرفة الانتظار (قبول أو رفض من المضيف)
+  // غرفة الانتظار (قبول أو رفض)
   $('btn-approve-knock').onclick = async () => {
     const next = state.session.knockQueue[0];
     if (!next) return;
@@ -1628,7 +1541,7 @@ function bindAllEvents() {
     $('host-knock-banner').classList.add('hidden');
   };
 
-  // أزرار المكالمة الفضائية والمرئية
+  // أزرار المكالمة
   $('video-stage').onclick = () => {
     const screen = $('view-call');
     if (!screen.classList.contains('video-mode')) return;
@@ -1644,6 +1557,7 @@ function bindAllEvents() {
 
   $('btn-call-minimize').onclick = () => {
     state.session.minimized = true;
+    if (state.floatArena) state.floatArena.stop();
     $('view-call').classList.add('hidden');
     $('call-mini-pill').classList.remove('hidden');
     document.body.classList.remove('lock-scroll');
@@ -1654,9 +1568,10 @@ function bindAllEvents() {
     state.session.minimized = false;
     $('call-mini-pill').classList.add('hidden');
     showView('call');
+    if (state.floatArena && !state.engine?.hasAnyVideo()) state.floatArena.start();
     scheduleAutoHideHud();
   };
-  $('btn-call-mini-hangup').onclick = () => leaveActiveRoom(true);
+  $('btn-call-mini-hangup').onclick = () => leaveActiveCall(true);
 
   $('btn-call-fit-toggle').onclick = () => {
     state.session.fitContain = !state.session.fitContain;
@@ -1684,7 +1599,7 @@ function bindAllEvents() {
     try {
       await state.engine.toggleVideo();
     } catch (_) {
-      toast('تعذر تشغيل الكاميرا — تأكد من السماح بصلاحية الكاميرا.');
+      toast('تعذر تشغيل الكاميرا — تأكد من منح إذن الكاميرا في المتصفح.');
     }
   };
 
@@ -1710,9 +1625,9 @@ function bindAllEvents() {
     refreshIcons();
   };
 
-  $('btn-call-leave').onclick = () => leaveActiveRoom(true);
+  $('btn-call-leave').onclick = () => leaveActiveCall(true);
 
-  // درج المحادثة السريعة داخل المكالمة
+  // الرسائل السريعة داخل المكالمة
   $('btn-call-chat-drawer').onclick = () => {
     const drawer = $('incall-chat-drawer');
     const opening = drawer.classList.contains('hidden');
@@ -1730,29 +1645,28 @@ function bindAllEvents() {
     if (!text || !state.engine) return;
     inp.value = '';
     state.engine.sendChatMessage(text);
-    appendP2PMessage($('incall-messages'), 'أنت', text, true, 'incall-msg');
+    appendInCallMessage('أنت', text, true);
     SoundKit.playMsg();
   };
   $('btn-incall-send').onclick = sendInCallMsg;
   $('incall-msg-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendInCallMsg(); });
 
-  // نافذة الإدارة والدعوة والروابط لمرة واحدة
+  // الدعوة وإدارة الغرفة
   $('btn-copy-room-url').onclick = () => {
     navigator.clipboard.writeText($('share-room-url').value);
-    toast('تم نسخ رابط الجلسة.');
+    toast('تم نسخ رابط المكالمة.');
   };
   $('btn-native-share-url').onclick = () => {
     const url = $('share-room-url').value;
-    if (navigator.share) navigator.share({ title: 'دعوة BarqChat', url }).catch(() => {});
-    else { navigator.clipboard.writeText(url); toast('تم نسخ رابط الجلسة.'); }
+    if (navigator.share) navigator.share({ title: 'دعوة مكالمة BarqChat', url }).catch(() => {});
+    else { navigator.clipboard.writeText(url); toast('تم نسخ رابط المكالمة.'); }
   };
 
   $('btn-gen-single-link').onclick = async () => {
     if (!state.session.isHost || !state.session.roomId) return;
     const tok = generateToken();
     await set(ref(db, `rooms/${state.session.roomId}/tokens/${tok}`), { used: false, createdAt: Date.now() });
-    const url = buildRoomShareUrl(state.session.roomId, tok);
-    navigator.clipboard.writeText(url).catch(() => {});
+    navigator.clipboard.writeText(buildRoomShareUrl(state.session.roomId, tok)).catch(() => {});
     toast('تم توليد ونسخ رابط جديد مخصص لمرة واحدة.');
   };
 
@@ -1773,37 +1687,6 @@ function bindAllEvents() {
     }
   };
   $('btn-burn-room-all').onclick = burnCurrentRoomForAll;
-
-  // غرفة النقل المباشر P2P
-  $('btn-transfer-back').onclick = () => leaveActiveRoom(false);
-  $('btn-transfer-invite').onclick = openInviteHostModal;
-  $('btn-transfer-burn').onclick = burnCurrentRoomForAll;
-
-  $('btn-pick-files').onclick = () => $('transfer-file-input').click();
-  $('btn-pick-image').onclick = () => $('transfer-image-input').click();
-  $('transfer-file-input').onchange = (e) => { handleSelectedTransferFiles(e.target.files, false); e.target.value = ''; };
-  $('transfer-image-input').onchange = (e) => { handleSelectedTransferFiles(e.target.files, true); e.target.value = ''; };
-
-  const dz = $('transfer-dropzone');
-  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('drag-over'); });
-  dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
-  dz.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dz.classList.remove('drag-over');
-    handleSelectedTransferFiles(e.dataTransfer.files, false);
-  });
-
-  const sendTransferChat = () => {
-    const inp = $('p2p-msg-input');
-    const text = inp.value.trim();
-    if (!text || !state.engine) return;
-    inp.value = '';
-    state.engine.sendChatMessage(text);
-    appendP2PMessage($('p2p-messages-list'), 'أنت', text, true, 'p2p-msg');
-    SoundKit.playMsg();
-  };
-  $('btn-p2p-send').onclick = sendTransferChat;
-  $('p2p-msg-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendTransferChat(); });
 
   // تقييم ما بعد المكالمة
   document.querySelectorAll('#rating-stars .star-btn').forEach((btn) => {
@@ -1832,9 +1715,9 @@ function bindAllEvents() {
 }
 
 /* ---------------------------------------------------------
-   16. نقطة الانطلاق الفورية (0ms Boot)
+   15. الإقلاع الفوري (0ms Boot + الربط الاستباقي بالتوازي)
    --------------------------------------------------------- */
-async function bootstrap() {
+function bootstrap() {
   applyTheme(localStorage.getItem(STORE.THEME) || 'dark');
   loadLocalProfileAndPrefs();
   setupDraggableLocalPip();
@@ -1851,14 +1734,15 @@ async function bootstrap() {
     $('btn-pwa-install').classList.remove('hidden');
   });
 
-  await initBackendServices();
+  // بدء تهيئة Firebase في الخلفية فوراً دون تعطيل الواجهة
+  initBackendServices();
 
-  // التقاط روابط الدعوة المباشرة تلقائياً (?room=...&token=...)
+  // التقاط رابط الدعوة وعرض شاشة الانضمام في 0ms
   const params = new URLSearchParams(location.search);
   const roomParam = params.get('room');
   const tokenParam = params.get('token');
   if (roomParam) {
-    inspectAndOpenPrejoin(roomParam.trim().toUpperCase(), tokenParam ? tokenParam.trim() : null);
+    openInstantPrejoin(roomParam.trim().toUpperCase(), tokenParam ? tokenParam.trim() : null);
   } else {
     showView('home');
   }
